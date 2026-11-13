@@ -1,0 +1,835 @@
+% Informe: exoesqueleto de rodilla para subir escaleras (simulación en MyoSuite / MuJoCo)
+% Compilar desde esta carpeta:  latexmk -pdf informe.tex
+% Las figuras se leen de ../resultados/ (las genera exo_rodilla_escaleras.ipynb).
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\spanishplainpercent   % \% sin espacio automático (también funciona dentro de fórmulas)
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[expansion=false]{microtype}  % la expansión de fuentes genera PDFs que algunos lectores rechazan
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,multirow,makecell}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,automata,shapes.geometric,babel}  % babel: '<' y '>' activos en español
+\usepackage[hidelinks]{hyperref}
+\usepackage[spanish,noabbrev]{cleveref}
+\crefname{table}{tabla}{tablas}\Crefname{table}{Tabla}{Tablas}
+\crefname{section}{sección}{secciones}\Crefname{section}{Sección}{Secciones}
+
+\graphicspath{{../resultados/}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+
+% unidades y símbolos
+\newcommand{\Nm}{\,N\,m}
+\newcommand{\gr}{\ensuremath{^\circ}}
+\newcommand{\gps}{\ensuremath{^\circ}/s}
+\newcommand{\mbio}{M_{\mathrm{bio}}}
+\newcommand{\tauexo}{\tau_{\mathrm{exo}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{Exoesqueleto de rodilla para asistir la subida de escaleras}\\[4pt]
+\large Modelo, selección del actuador, control y evaluación en simulación (MyoSuite / MuJoCo)}
+%\author{Carlos Andrés Tovar\\ \small Wearable Robotics -- Universidad de los Andes -- Perfil Simulación}
+\date{13 de noviembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Se diseña y evalúa en simulación un exoesqueleto activo para la rodilla derecha que asiste la extensión
+durante la subida del cuerpo sobre el escalón (\emph{pull-up}). El movimiento es una subida de escaleras
+medida con OpenCap (\code{prueba1.mot}) que se reproduce en el modelo musculoesquelético \code{myofullbody}
+de MyoSuite, escalado al sujeto (62~kg). El exoesqueleto se implementa como un modelo dentro de MuJoCo
+(motor en la bisagra, barras, manguitos, encoder e IMUs) y su controlador corre en el lazo de la simulación
+a 500~Hz: una máquina de estados finitos estima la fase con el encoder y una plantilla de contacto, y pide un
+torque extensor que depende del avance de la extensión. El actuador elegido del catálogo MyActuator es el
+\textbf{X6-50-L} (19.612:1, 48~V, 0.78~kg). Con 25\Nm{} de asistencia y 2~kg de dispositivo, el momento
+extensor biológico pico baja un 19\,\% y el trabajo positivo de la rodilla en la ventana de asistencia
+un 41\,\%; llevar el exo apagado cuesta un 6--7\,\% más en la rodilla y un 14\,\% más de momento flexor de
+cadera en el balanceo. La latencia admisible es de $\le 25$~ms. La fuerza del suelo se estima sin
+plataformas y la cinemática es prescrita: el beneficio se mide como reducción del momento y del trabajo
+biológico (método de dispositivo ideal).
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Objetivo y enfoque}
+%======================================================================
+Subir escaleras exige a la rodilla el mayor momento extensor de las actividades cotidianas: durante el
+apoyo, el cuádriceps debe levantar el peso del cuerpo sobre el escalón. El objetivo es diseñar un
+exoesqueleto de rodilla que reduzca ese esfuerzo sin estorbar en el balanceo, y evaluarlo en simulación
+con los datos de una subida real.
+
+El trabajo usa MuJoCo~\cite{todorov2012} y el modelo musculoesquelético de cuerpo completo de
+MyoSuite~\cite{caggiano2022}, y tiene tres piezas que comparten el mismo modelo:
+\begin{enumerate}
+  \item \textbf{Biomecánica:} el modelo humano reproduce la cinemática medida y, con dinámica inversa, se
+        obtiene el momento y la potencia que necesita la rodilla (justificación y requerimientos).
+  \item \textbf{Dispositivo:} el exo se agrega al modelo como cuerpos rígidos, sensores y un actuador de
+        torque en el eje de la rodilla; el motor se elige de un catálogo comercial.
+  \item \textbf{Control y evaluación:} el controlador lee los sensores del modelo y escribe el torque del
+        actuador en cada paso; se comparan cuatro escenarios (sin exo, exo pasivo y dos perfiles activos)
+        y se analiza la sensibilidad a la masa, la latencia, el torque y el actuador.
+\end{enumerate}
+
+\paragraph{Cómo se mide el efecto.} La cinemática es la medida y no cambia (prescrita). La dinámica
+inversa da el momento neto que necesita la rodilla, $M_{\mathrm{req}}$. El exo aporta $\tauexo$ y el
+resto lo deben hacer los músculos:
+\begin{equation}
+  \mbio(t) = M_{\mathrm{req}}(t) - \tauexo(t).
+  \label{eq:mbio}
+\end{equation}
+Es el método de \emph{dispositivo ideal} usado en OpenSim~\cite{uchida2016}. Supone que la persona no
+cambia su forma de moverse al usar el exo.
+
+\paragraph{Convención de signos.} En el modelo, el ángulo de rodilla $\theta$ es positivo en flexión
+($0\gr$ = extendida) y el torque es positivo en flexión. Por eso un torque extensor es negativo; en las
+figuras y tablas el momento extensor se muestra positivo ($-\tau$).
+
+%======================================================================
+\section{Datos y modelo musculoesquelético}
+%======================================================================
+\subsection{Datos de movimiento}
+\code{prueba1.mot} contiene las coordenadas articulares de OpenCap~\cite{uhlrich2023}: 349 cuadros a
+60~Hz (5.80~s), con unos 2~s de pie antes de empezar a subir. La pelvis sube 0.77~m durante la toma. Las
+coordenadas se filtran con un Butterworth de 4.º orden sin desfase a 6~Hz (corte habitual para dinámica
+inversa de marcha~\cite{winter2009}) y se remuestrean con spline cúbica a 500~Hz, la frecuencia del lazo de
+control.
+
+No hay plataformas de fuerza: la fuerza del suelo se estima (\cref{sec:grf}).
+
+\subsection{Mapeo OpenSim $\rightarrow$ MuJoCo}
+OpenSim usa X adelante, Y arriba y Z a la derecha; MuJoCo usa Z arriba. Los vectores se transforman con
+\begin{equation}
+  \mathbf v_{\mathrm{mj}} = R_{\mathrm{fix}}\,\mathbf v_{\mathrm{os}},\qquad
+  R_{\mathrm{fix}} = \begin{bmatrix} 0 & 0 & -1\\ -1 & 0 & 0\\ 0 & 1 & 0\end{bmatrix},
+\end{equation}
+y la orientación de la pelvis con $R_{\text{raíz}} =R_{\mathrm{fix}} R_{\mathrm{os}} R_{\mathrm{fix}}^\top$.
+La pelvis de OpenSim usa la secuencia Z--X--Y fija al cuerpo (intrínseca). Se verificó que con la otra
+convención los pies se deslizan en todos los apoyos y no se detecta ninguno.
+
+En \code{myofullbody} la rodilla, la rótula, el tronco y los hombros tienen grados de libertad
+\emph{acoplados}: cada coordenada dependiente es un polinomio de la independiente,
+$q_{\mathrm{dep}} = q_0 + p(q_{\mathrm{ind}} - q_0)$. Se respetan al construir la pose, de modo que la
+rodilla se mueve como en el modelo original (traslaciones del fémur y la rótula incluidas).
+
+\subsection{Escalado al sujeto}
+\begin{itemize}
+  \item Masa total 62~kg (modelo escalado de OpenSim).
+  \item Muslo (cadera--rodilla) y pierna (rodilla--tobillo) de 0.37~m: se escalan la geometría, las
+        mallas, los puntos de los músculos, los centros de masa y las traslaciones acopladas de la rodilla.
+  \item Fémur derecho 7.65~kg, tibia 3.05~kg y pie 1.29~kg, de modo que pierna + pie = 4.34~kg. El resto
+        del cuerpo se escala en masa de forma proporcional hasta completar 62~kg.
+\end{itemize}
+Con estos valores la inercia de pierna + pie respecto a la rodilla es 0.34~kg\,m$^2$ (pose neutra),
+frente a 0.32~kg\,m$^2$ con las proporciones de Winter~\cite{winter2009}. El resto del cuerpo conserva las
+proporciones de \code{myofullbody} hasta tener el \code{.osim} escalado del sujeto.
+
+\subsection{Escalera}
+La escalera no viene en los datos. Se detectan los apoyos de cada pie (puntos de la planta con velocidad
+menor a 0.6~m/s durante al menos 0.2~s) y se ajusta una escalera regular a sus alturas y posiciones:
+contrahuella de 18.5~cm, huella de 30.4~cm y 6 escalones. Es solo visual: la cinemática viene del
+\code{.mot}.
+
+%======================================================================
+\section{Justificación biomecánica}
+%======================================================================
+\subsection{Dinámica inversa}
+Con la cinemática prescrita, MuJoCo resuelve
+\begin{equation}
+  \boldsymbol\tau = M(\mathbf q)\ddot{\mathbf q} + \mathbf c(\mathbf q,\dot{\mathbf q}) - \sum_{p\in\{r,l\}} J_p^\top(\mathbf q)\,\mathbf F_p ,
+\end{equation}
+donde $\mathbf F_p$ es la fuerza del suelo en el pie $p$, aplicada en su centro de presión.
+El momento de la rodilla se proyecta, por trabajo virtual, sobre todos los grados de libertad acoplados a
+\code{knee\_angle\_r}:
+\begin{equation}
+  \tau_{\mathrm{rodilla}} = \tau_{\theta} + \sum_{\mathrm{dep}} \tau_{\mathrm{dep}}\,
+  \frac{\partial q_{\mathrm{dep}}}{\partial \theta}.
+\end{equation}
+Es el momento neto (músculos y tejidos pasivos).
+
+\subsection{Fuerza del suelo sin plataformas}\label{sec:grf}
+Sin plataformas, la fuerza del suelo se estima con la propia cinemática en tres pasadas:
+\begin{enumerate}
+  \item \textbf{Fuerza total:} las ecuaciones de la raíz (pelvis) dan la fuerza externa que necesita el
+        cuerpo, $m(\mathbf a_{\mathrm{cm}} - \mathbf g)$; se filtra a 5~Hz.
+  \item \textbf{Centro de presión y reparto:} en cada cuadro se resuelve un problema de mínimos cuadrados
+        acotado (\code{lsq\_linear}) con las fuerzas de cada pie dentro de una pirámide de fricción
+        ($\mu = 0.6$). Las filas son la fuerza total (peso 10), el balance de momento sagital y un reparto
+        blando en doble apoyo (peso 3) que pasa suavemente del pie de atrás al de adelante en 0.35~s
+        (Ren et al.~\cite{ren2008}). De ahí sale el centro de presión antero-posterior de cada pie.
+  \item \textbf{Fuerza final:} el centro de presión se filtra a 4~Hz y la fuerza de cada pie es la fuerza
+        total por su fracción del reparto, aplicada en ese punto.
+\end{enumerate}
+Los momentos frontal y vertical de la pelvis no se imponen, porque la cinemática de video es ruidosa en
+el plano frontal, y quedan como residuo. La mediana del residuo en la pelvis es 39~N y 57\Nm.
+\Cref{fig:grf} muestra la fuerza vertical estimada.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{fuerza_suelo_estimada.png}
+  \caption{Fuerza vertical del suelo estimada (en múltiplos del peso) durante la subida.}
+  \label{fig:grf}
+\end{figure}
+
+\subsection{Validación con el Taller 1}
+Se detectan dos ciclos de subida completos de la pierna derecha (contacto a contacto). \Cref{tab:val}
+los compara con el análisis cinemático del Taller 1.
+
+\begin{table}[H]
+\centering
+\caption{Ciclos de subida de la pierna derecha: simulación vs. Taller 1 (ciclo 1 / ciclo 2).}
+\label{tab:val}
+\begin{tabular}{lcc}
+\toprule
+Variable & Simulación & Taller 1\\
+\midrule
+Inicio del ciclo [s]                       & 2.84 / 4.15   & 2.83 / 4.15\\
+Duración [s]                               & 1.31 / 1.40   & 1.32 / 1.40\\
+Apoyo [\% del ciclo]                       & 72.2 / 67.5   & 73.4 / 67.9\\
+Flexión máxima [\gr]                       & 71.0 / 81.8   & 71.0 / 81.9\\
+Velocidad de extensión máx. en apoyo [\gps]& 257 / 215     & 255.6 / 213.4\\
+Velocidad de flexión máx. [\gps]           & 390 / 518     & 386.4 / 512.3\\
+Momento extensor pico [\Nm]                & 65.3 / 73.2   & $\sim$51 (CoM) / $\sim$70 (Lin et al.)\\
+Potencia pico de la rodilla [W]            & 246 / 254     & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La cinemática coincide casi exactamente. El momento extensor pico de la simulación (69\Nm{} en promedio,
+1.1\Nm/kg) coincide con el valor de literatura (Lin et al.~\cite{lin}, 70\Nm) y es mayor que el estimado del taller
+con el centro de masa y el mediopié (51\Nm).
+
+\subsection{Resultado: dónde y cuánto asistir}
+\Cref{fig:bio} muestra el ángulo, el momento y la potencia de la rodilla en los dos ciclos. En la ventana
+del 11.5 al 37.8\,\% del ciclo la rodilla se extiende bajo carga: es donde concentra el momento extensor y
+genera casi todo su trabajo positivo (28.6~J de 31.0~J en el apoyo). Esa es la fase a asistir. En el
+balanceo el momento es pequeño, pero la rodilla se flexiona y extiende rápido (hasta 518\gps{} y
+6176\,\gr/s$^2$), por lo que el dispositivo debe ser liviano y fácil de mover.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{justificacion_biomecanica.png}
+  \caption{Ángulo, momento extensor y potencia de la rodilla derecha por ciclo (sin exo). La franja naranja
+  es la ventana de asistencia.}
+  \label{fig:bio}
+\end{figure}
+
+\paragraph{Fin de la asistencia.} Aunque la ventana medida termina en el 37.8\,\%, la asistencia útil
+termina antes. Entre el 31.9 y el 37.8\,\% del ciclo la rodilla genera 0.5~J y 0.0~J en los ciclos 1 y 2,
+y en el ciclo 2 el momento medio es flexor ($-22.8$\Nm). Asistir hasta el 37.8\,\% sería sobreasistir:
+la persona tendría que frenar al exo con los flexores, cerca de la extensión completa. El fin medido de la
+ventana además varía mucho entre ciclos ($37.75 \pm 13.4\,\%$).
+
+%======================================================================
+\section{Requerimientos}
+%======================================================================
+\Cref{tab:req} reúne los requerimientos finales del actuador y el valor que se obtiene en la simulación.
+
+\begin{table}[H]
+\centering
+\caption{Requerimientos del actuador (rodilla derecha) y verificación en simulación (prueba 1).}
+\label{tab:req}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.4cm}L>{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+Requisito & Valor & Simulación & Base\\
+\midrule
+Rango de movimiento & 0 a 88\gr & 0 a 81.8\gr{} (88\gr{} en la prueba 2) & medido\\
+Ventana de asistencia & 11.5--37.8\,\% ($\sim$0.34 s) & la FSM asiste en 10.7--31.9\,\% & medido\\
+Velocidad en la ventana & 145\gps{} media, 256\gps{} pico & 165\gps{} media, 257\gps{} pico (43 rpm) & medido\\
+Momento extensor de la rodilla & $\sim$51\Nm{} (estimado), $\sim$70\Nm{} (literatura) & 69.3\Nm & CoM / Lin et al.\\
+Torque de asistencia & $\sim$15 a 25\Nm & 25\Nm{} nominal (36\,\% del momento simulado) & 30--50\,\% del momento\\
+Torque estructural & $\sim$88\Nm & 88\Nm & 70\Nm{} + 25\,\%\\
+Potencia de la rodilla en la ventana & $\sim$85 W media, $\sim$180 W pico & 72 W media, 250 W pico & estimado\\
+Trabajo por paso & $\sim$34 J & 31.0 J en el apoyo (28.6 J en la ventana) & estimado\\
+Balanceo & liviano y \emph{backdrivable} hasta 630\gps & flexión pico 518\gps; resistencia del motor 1.1\Nm{} rms & medido\\
+Masa del dispositivo & $\le 2$ kg & 2.0 kg (actuador 0.78 kg) & propuesta\\
+Latencia & $\le 50$ ms (propuesta) & $\le 25$ ms (\cref{sec:sens}) & simulación\\
+Seguridad & topes en 0\gr{} y 120\gr & $|\tau| \le 30$\Nm; solo extensión; $\tau = 0$ si $\theta < 20\gr$ y en balanceo & propuesta\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+No se usa como requisito la cota superior de potencia de 313.57~W (torque pico por velocidad máxima), porque
+combina dos valores que no ocurren a la vez.
+
+%======================================================================
+\section{Diseño del dispositivo}
+%======================================================================
+\subsection{Modelo en MuJoCo}
+El exo se agrega al modelo con \code{MjSpec} como cuerpos soldados al fémur y a la tibia derechos
+(\cref{fig:exo}):
+\begin{itemize}
+  \item \textbf{Lado muslo} (cuerpo \code{exo\_muslo}, 1.5~kg): actuador en la bisagra, en el eje de la
+        rodilla y por el lado lateral (cilindro de 80~mm $\times$ 63.5~mm, las medidas del X6-50-L; 1.0~kg
+        con el soporte), barra lateral y manguito a 0.20~m sobre la rodilla (radio 75~mm, 0.5~kg).
+  \item \textbf{Lado pierna} (cuerpo \code{exo\_pierna}, 0.5~kg): barra de salida y manguito a 0.15~m bajo
+        la rodilla (radio 58~mm).
+  \item \textbf{Actuador:} motor de torque (\code{exo\_rodilla}) sobre \code{knee\_angle\_r}, con
+        $|\tau| \le 30$\Nm.
+  \item \textbf{Sensores:} encoder de la bisagra (posición y velocidad), torque del actuador e IMUs
+        (giroscopio y acelerómetro) en los dos manguitos. Los IMUs son las esferas naranjas.
+\end{itemize}
+El disco frontal del motor se pone naranja en los videos y en el visor cuando el exo da torque. El modelo
+completo se exporta a \code{resultados/modelo\_exo.xml}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{exo_modelo.png}
+  \caption{Modelo con el exoesqueleto en la rodilla derecha (t = 3.15 s, durante el pull-up): vista general
+  y detalles lateral y frontal. Manguitos en azul, barras en negro, actuador en gris e IMUs en naranja.}
+  \label{fig:exo}
+\end{figure}
+
+\subsection{Selección del actuador}
+Se revisaron los 32 actuadores vigentes del catálogo MyActuator~\cite{myactuator} (series L, H y X). Cada uno se compara, a
+la salida, contra cinco condiciones:
+\begin{enumerate}
+  \item \textbf{Torque a la velocidad de asistencia:} $\ge 25$\Nm{} a 257\gps. Se usa la envolvente
+        torque--velocidad del fabricante si existe; si no, la recta del torque pico a la velocidad en vacío.
+  \item \textbf{Torque pico} $\ge 30$\Nm{} (la saturación de software).
+  \item \textbf{Calor:} torque nominal $\ge$ torque rms del ciclo ($\approx 10$\Nm).
+  \item \textbf{Transparencia:} velocidad en vacío $\ge 630\gps$. Si el usuario mueve la rodilla más rápido
+        que la velocidad en vacío, la fuerza contraelectromotriz supera la tensión del bus y el motor frena.
+  \item \textbf{Masa} $\le 1$~kg en la bisagra.
+\end{enumerate}
+Cumplen tres: X4-36-L, X6-50-L y X6-60. Los tres se simularon en el lazo (\cref{tab:act}).
+
+\begin{table}[H]
+\centering
+\caption{Finalistas del catálogo simulados en el lazo (2 kg de exo, perfil trapecio de 25\Nm).}
+\label{tab:act}
+\small
+\begin{tabular}{lccccccc}
+\toprule
+Actuador & Red. & Masa & $J_{\mathrm{ref}}$ & Backdrive & $\Delta W^+_{\mathrm{bio}}$ & Resist. balanceo & $\Delta\tau_{\mathrm{rms}}$ balanceo\\
+ & & [kg] & [kg\,m$^2$] & [\Nm] & ventana & [\Nm{} rms] & (pasivo)\\
+\midrule
+X4-36-L (24 V)   & 36:1     & 0.36 & 0.106 & 0.2 & $-38.8\,\%$ & 4.60 & $+18.7\,\%$\\
+\textbf{X6-50-L} (48 V) & 19.6:1 & 0.78 & 0.025 & 0.2 & $\mathbf{-40.6\,\%}$ & \textbf{1.10} & $\mathbf{+3.9\,\%}$\\
+X6-60 (48 V)     & 19.6:1   & 0.82 & 0.025 & 1.6 & $-37.2\,\%$ & 2.07 & $-1.6\,\%$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Se elige el \textbf{MyActuator X6-50-L}:
+\begin{itemize}
+  \item El X4-36-L es el más liviano, pero cumple el torque sin margen (25.3\Nm{} disponibles para 25
+        pedidos) y su reducción de 36:1 refleja 4 veces más inercia, que se nota en el balanceo.
+  \item El X6-60 es la versión anterior del mismo motor, sin curva publicada y con 1.6\Nm{} de backdrive
+        (disipa 5.4~J por paso en el balanceo).
+  \item El X6-50-L tiene margen en todo: a 257\gps{} puede dar 43.8\Nm, gira en vacío a 1056\gps{} y su
+        torque nominal (20\Nm) duplica el rms del ciclo (\cref{fig:tw}).
+\end{itemize}
+
+\paragraph{Datos de la ficha y supuestos.} Pico 45\Nm, nominal 20\Nm, 176~rpm en vacío a 48~V,
+$k_t = 1.8$\Nm/A rms, $R = 0.4\,\Omega$ (línea a línea), backdrive 0.2\Nm, 0.78~kg, 80 $\times$ 63.5~mm.
+La ficha da un momento de inercia de 0.0019~kg\,m$^2$ sin decir de qué lado. Se usa la inercia del rotor
+del X6-60 (mismo motor y reducción, 0.66~kg\,cm$^2$) reflejada:
+$J_{\mathrm{ref}} = 0.66\times10^{-4}\cdot 19.612^2 = 0.025$~kg\,m$^2$, que es la lectura conservadora; con
+la otra lectura el resultado casi no cambia (\cref{sec:sens}). La viscosidad reflejada se estima igualando
+el backdrive a la velocidad en vacío ($b = 0.2/18.4 = 0.011$\Nm\,s/rad).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\linewidth]{actuador_torque_velocidad.png}
+  \caption{Puntos de operación sobre la envolvente torque--velocidad del X6-50-L. Naranja: asistencia;
+  azul: resistencia del motor en el balanceo.}
+  \label{fig:tw}
+\end{figure}
+
+%======================================================================
+\section{Control}
+%======================================================================
+\subsection{Sensores y frecuencia}
+El controlador corre cada 2~ms (500~Hz), en el mismo lazo que MuJoCo. Usa dos señales:
+\begin{itemize}
+  \item el \textbf{encoder} de la bisagra: $\theta$ y $\dot\theta$ (sensores \code{exo\_encoder\_pos} y
+        \code{exo\_encoder\_vel} del modelo);
+  \item la \textbf{plantilla} del pie derecho: fuerza vertical $F_z$ (en hardware, sensores FSR en la suela).
+\end{itemize}
+Los IMUs están en el modelo, pero este controlador no los usa.
+
+\subsection{Política}
+El exo empuja en una sola situación: el pie derecho está apoyado y la rodilla se extiende para subir el
+cuerpo. El torque depende de cuánto avanzó la extensión, no del tiempo:
+\begin{equation}
+  \tau_{\mathrm{cmd}} = \operatorname{sat}_{\tau_{\mathrm{sat}}}\!\Big(-\,\tau_{\mathrm{pico}}\, f(x)\Big),
+  \qquad
+  x = \frac{\theta_{\mathrm{on}} - \theta}{\theta_{\mathrm{on}} - \theta_{\mathrm{off}}} \in [0, 1],
+  \label{eq:politica}
+\end{equation}
+donde $\theta_{\mathrm{on}}$ es el ángulo en el instante del disparo y $\theta_{\mathrm{off}} = 20\gr$.
+Como depende de la posición, el perfil se estira o se comprime solo con la velocidad de cada paso: no hace
+falta conocer la duración del ciclo ni estimar el porcentaje del ciclo.
+
+\subsection{Máquina de estados}
+La fase se estima con una máquina de estados finitos (FSM, \emph{finite state machine}) de cuatro estados,
+según la estrategia de la propuesta (Boon et al.~\cite{boon}) (\cref{fig:fsm,tab:fsm}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=2.2cm and 4.2cm, every state/.style={minimum size=1.6cm, align=center, font=\small}]
+  \node[state, fill=gray!15]   (bal) {balanceo\\ $\tau=0$};
+  \node[state, fill=blue!12, right=of bal]  (apo) {apoyo\\ $\tau=0$};
+  \node[state, fill=orange!25, below=of apo] (asi) {asistencia\\ $\tau=-\tau_{\mathrm{pico}}f(x)$};
+  \node[state, fill=violet!15, below=of bal] (fin) {fin de\\ apoyo\\ $\tau=0$};
+  \draw[->] (bal) -- node[above, font=\footnotesize]{$F_z > 5\,\%$ del peso} node[below, font=\footnotesize]{(entra desarmada)} (apo);
+  \draw[->] (apo) -- node[right, font=\footnotesize, align=left]{armado y\\ $\dot\theta < -30\gps$ y\\ $\theta > 25\gr$} (asi);
+  \draw[->] (asi) -- node[below, font=\footnotesize, align=center]{$\theta \le 20\gr$ o $\dot\theta > -10\gps$} (fin);
+  \draw[->] (fin) -- node[left, font=\footnotesize, align=right]{$F_z < 5\,\%$\\ (despegue)} (bal);
+  \draw[->, dashed, gray] (apo) to[bend right=25] node[above, font=\footnotesize]{sin contacto} (bal);
+  \draw[->, dashed, gray] (asi) to[bend left=12] node[pos=0.35, above, sloped, font=\footnotesize]{sin contacto} (bal);
+  \draw[->] (apo) edge[loop above] node[font=\footnotesize, align=center]{se arma si\\ $\dot\theta > -10\gps$} (apo);
+\end{tikzpicture}
+\caption{Máquina de estados del controlador. Sin contacto del pie siempre vuelve a balanceo (flechas
+punteadas).}
+\label{fig:fsm}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Estados, torque pedido y transiciones.}
+\label{tab:fsm}
+\small
+\begin{tabularx}{\linewidth}{llll}
+\toprule
+Estado & Torque pedido & Pasa a & Condición\\
+\midrule
+balanceo     & 0 & apoyo & $F_z > 0.05\,mg$ (30 N): contacto\\
+apoyo        & 0 & asistencia & armado y $\dot\theta < -30\gps$ y $\theta > 25\gr$\\
+asistencia   & $-\tau_{\mathrm{pico}} f(x)$ & fin de apoyo & $\theta \le 20\gr$ o $\dot\theta > -10\gps$\\
+fin de apoyo & 0 & balanceo & $F_z < 0.05\,mg$: despegue\\
+cualquiera   & 0 & balanceo & sin contacto: siempre se apaga\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Cuándo se activa: el armado.} Al tocar el escalón la rodilla todavía viene extendiéndose desde
+el final del balanceo ($\dot\theta \approx -90\gps$ en el contacto del ciclo 1). Sin protección, eso
+dispararía la asistencia al pisar y la cortaría enseguida. Por eso la FSM entra en \emph{apoyo}
+desarmada y se arma cuando la extensión se detiene un instante ($\dot\theta > -10\gps$: la pausa de
+aceptación de carga). Recién entonces una extensión rápida ($\dot\theta < -30\gps$) dispara la asistencia.
+La condición $\theta > 25\gr$ ($\theta_{\mathrm{off}} + 5\gr$) evita disparar cuando no queda recorrido
+útil.
+
+\paragraph{Cómo se apaga.} Con la primera de dos condiciones: la rodilla llega a 20\gr{} (cerca de la
+extensión completa, con riesgo de hiperextensión y poca necesidad de momento extensor) o deja de extender
+($\dot\theta > -10\gps$: la persona se detuvo). En \emph{fin de apoyo} no vuelve a disparar hasta el
+próximo contacto.
+
+\subsection{Perfiles de torque}
+\begin{itemize}
+  \item \textbf{Trapecio:} sube y baja con medio coseno en una fracción $r = 0.2$ del recorrido, para no
+        aplicar escalones de torque a la rodilla ni a la reductora:
+        \begin{equation}
+          f_{\mathrm{trap}}(x) =
+          \begin{cases}
+            \tfrac12\big(1-\cos(\pi x / r)\big) & 0 < x < r\\
+            1 & r \le x \le 1-r\\
+            \tfrac12\big(1-\cos(\pi (1-x) / r)\big) & 1-r < x < 1\\
+            0 & \text{si no.}
+          \end{cases}
+        \end{equation}
+  \item \textbf{Biomimético:} $f_{\mathrm{bio}}(x)$ interpola una tabla de 21 puntos con el momento
+        extensor biológico medio (condición sin exo) en función de $x$, normalizada a 1. Tiene su pico al
+        35\,\% del recorrido y llega a cero al 80\,\%: sigue la forma de la necesidad de la rodilla.
+\end{itemize}
+
+\subsection{Cadena del actuador}
+El torque pedido pasa por el modelo del actuador antes de llegar a la rodilla (\cref{fig:cadena}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=0.45cm, every node/.style={font=\small},
+  blk/.style={draw, rounded corners=2pt, align=center, minimum height=1.0cm, fill=gray!8}]
+  \node[blk] (sen) {sensores\\ $\theta,\dot\theta,F_z$};
+  \node[blk, right=of sen] (fsm) {FSM +\\ política \eqref{eq:politica}};
+  \node[blk, right=of fsm] (ret) {retardo\\ (buffer)};
+  \node[blk, right=of ret] (sat) {saturación\\ $\pm 30$\Nm};
+  \node[blk, right=of sat] (tw)  {límite\\ torque--vel.};
+  \node[blk, right=of tw]  (fil) {filtro\\ 30 Hz};
+  \node[blk, right=of fil, fill=orange!20] (rod) {rodilla};
+  \foreach \a/\b in {sen/fsm, fsm/ret, ret/sat, sat/tw, tw/fil, fil/rod} \draw[->] (\a) -- (\b);
+  \node[below=0.5cm of tw, align=center, font=\footnotesize] (res) {resistencia del actuador:\\ $-(J_{\mathrm{ref}}\ddot\theta + b\dot\theta + \tau_c\tanh(\dot\theta/0.1))$};
+  \draw[->] (res) -| (rod);
+\end{tikzpicture}
+\caption{Del sensor al torque sobre la rodilla.}
+\label{fig:cadena}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{Retardo:} un buffer de $\lceil t_d f_s \rceil$ muestras (0~ms nominal; barrido en
+        \cref{sec:sens}).
+  \item \textbf{Saturación} de software a $\pm 30$\Nm.
+  \item \textbf{Límite torque--velocidad:} cuando el motor entrega potencia ($\tau\dot\theta > 0$) el
+        torque se limita a la envolvente del fabricante, $|\tau| \le \tau_{\max}(|\dot\theta|)$.
+  \item \textbf{Ancho de banda:} filtro de primer orden de 30~Hz que representa el lazo de corriente del
+        driver, $\tau_m[k] = a\,\tau_m[k-1] + (1-a)\,\tau_{\mathrm{lim}}[k]$ con
+        $a = e^{-2\pi f_c / f_s}$.
+  \item \textbf{Resistencia:} sobre la rodilla llega
+        \begin{equation}
+          \tauexo = \tau_m - \big(J_{\mathrm{ref}}\ddot\theta + b\,\dot\theta + \tau_c \tanh(\dot\theta/0.1)\big).
+        \end{equation}
+        En el balanceo $\tau_m = 0$, pero el usuario igual tiene que mover el motor.
+\end{enumerate}
+El torque se comanda en lazo abierto: se supone que el driver del motor controla la corriente.
+
+\subsection{Constantes}
+\begin{table}[H]
+\centering
+\caption{Constantes del controlador y del actuador.}
+\label{tab:const}
+\small
+\begin{tabularx}{\linewidth}{lllL}
+\toprule
+Constante & Valor & Unidad & Qué hace\\
+\midrule
+$\tau_{\mathrm{pico}}$ & 25 & N\,m & torque extensor máximo del perfil (30--50\,\% del momento estimado)\\
+$\tau_{\mathrm{sat}}$ & 30 & N\,m & saturación de software ($1.2\,\tau_{\mathrm{pico}}$)\\
+$\theta_{\mathrm{off}}$ & 20 & \gr & bajo este ángulo el torque es 0 y la asistencia termina\\
+$\omega_{\mathrm{on}}$ & 30 & \gps & velocidad de extensión que dispara la asistencia\\
+$\omega_{\mathrm{off}}$ & 10 & \gps & si la extensión es más lenta: arma (en apoyo) o termina (en asistencia)\\
+$r$ & 0.2 & -- & fracción del recorrido de las rampas del trapecio\\
+$t_d$ & 0 & ms & latencia sensor $\rightarrow$ torque\\
+umbral de contacto & 0.05 & peso & 30 N en la plantilla\\
+\midrule
+$\tau_{\max}(0)$ & 45 & N\,m & torque pico del X6-50-L\\
+$\omega_{\text{vacío}}$ & 18.43 & rad/s & velocidad en vacío a la salida (1056\gps)\\
+$J_{\mathrm{ref}}$ & 0.025 & kg\,m$^2$ & inercia del rotor reflejada\\
+$b$ & 0.011 & N\,m\,s/rad & viscosidad reflejada (estimada)\\
+$\tau_c$ & 0.2 & N\,m & torque de backdrive\\
+$f_c$ & 30 & Hz & ancho de banda del lazo de torque\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{El lazo en funcionamiento}
+\Cref{fig:lazo} muestra el primer ciclo: contacto a los 2.87~s, armado a los 2.96~s, disparo a los
+3.02~s ($\theta_{\mathrm{on}} \approx 62\gr$), fin de la asistencia a los 3.28~s ($\theta = 20\gr$) y
+despegue a los 3.76~s. \Cref{fig:ctrl} compara las señales de los dos perfiles y \cref{tab:senales}
+resume sus diferencias.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{lazo_control.png}
+  \caption{Primer ciclo de subida. Arriba: ángulo de rodilla y estado de la FSM. Centro: torque pedido y
+  neto del exo. Abajo: momento extensor biológico en las tres condiciones.}
+  \label{fig:lazo}
+\end{figure}
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth]{control_comparacion.png}
+  \caption{Señales de control. (a) Velocidad de rodilla con los umbrales de disparo y armado. (b) Ángulo,
+  umbrales de ángulo y plantilla de contacto. (c) Política: torque según el avance de la extensión. (d)
+  Torque pedido frente al ángulo, sobre el momento que necesita la rodilla. (e) Torque pedido y neto en el
+  tiempo. (f) Potencia que entrega el exo.}
+  \label{fig:ctrl}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Señales de control por perfil (promedio de los dos ciclos).}
+\label{tab:senales}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & Trapecio & Biomimético\\
+\midrule
+Disparo / fin [\% del ciclo]            & \multicolumn{2}{c}{10.7 / 31.9 (290 ms)}\\
+$\theta_{\mathrm{on}}$ / $\theta$ al terminar [\gr] & \multicolumn{2}{c}{67.8 / 20.2}\\
+Torque neto pico [\Nm]                  & 25.3 & 24.4\\
+Torque medio en asistencia [\Nm]        & 16.5 & 11.3\\
+Impulso [\Nm\,s]                        & 4.80 & 3.32\\
+Energía entregada por paso [J]          & 17.2 & 11.6\\
+Potencia pico [W]                       & 102  & 95\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los dos perfiles usan la misma FSM: se disparan y se apagan en el mismo instante; solo cambia la forma.
+El panel (d) de \cref{fig:ctrl} muestra la diferencia que importa: en el ciclo 2, por debajo de unos
+35\gr{} la rodilla ya necesita momento flexor, pero el trapecio sigue empujando 25\Nm. El biomimético ya
+está bajando. En el panel (e), el torque neto se atrasa un poco respecto del pedido (filtro de 30~Hz) y
+supera los 25\Nm{} al final porque la inercia del motor se suma cuando la rodilla desacelera.
+
+\subsection{Seguridad}
+Solo torque extensor; 0\Nm{} bajo 20\gr, en el balanceo y sin contacto del pie; saturación de software
+de 30\Nm{} (el actuador puede dar 45); topes mecánicos en 0\gr{} y 120\gr{} en el hardware.
+
+%======================================================================
+\section{Evaluación con y sin asistencia}
+%======================================================================
+\subsection{Escenarios}
+Los cuatro escenarios usan el mismo movimiento; cambian la masa del exo en la dinámica inversa y el torque
+que aporta:
+\begin{itemize}
+  \item \textbf{Sin exo:} el cuerpo solo. Es la referencia.
+  \item \textbf{Exo pasivo:} 2~kg puestos y el motor apagado. Mide el costo de llevarlo: la masa y lo que
+        cuesta mover el actuador (inercia, backdrive y viscosidad).
+  \item \textbf{Activo, trapecio:} FSM con el perfil trapecio de 25\Nm.
+  \item \textbf{Activo, biomimético:} misma FSM y mismo pico, con la forma del momento biológico.
+\end{itemize}
+
+\subsection{Métricas}
+Promedio de los dos ciclos de subida de la pierna derecha:
+\begin{itemize}
+  \item $M_{\mathrm{ext,bio}}$ pico: pico del momento extensor biológico en la ventana.
+  \item $M_{\mathrm{ext,bio}}$ mínimo: valor mínimo en la ventana; si es más negativo que sin exo, hay
+        \emph{sobreasistencia} (la persona frena al exo).
+  \item $W^+_{\mathrm{bio}} = \int \max(\mbio\dot\theta, 0)\,dt$: trabajo positivo biológico de la rodilla, en
+        la ventana y en todo el apoyo.
+  \item Costo en el balanceo: torque biológico rms de la rodilla y momento flexor pico de la cadera.
+\end{itemize}
+
+\subsection{Resultados}
+\begin{table}[H]
+\centering
+\caption{Métricas por escenario (X6-50-L, 2 kg). Entre paréntesis, el cambio frente a sin exo.}
+\label{tab:eval}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Métrica & Sin exo & Pasivo & Trapecio & Biomimético\\
+\midrule
+$M_{\mathrm{ext,bio}}$ pico [\Nm]   & 69.3  & 73.5 (+6.1\,\%) & 56.1 ($-19.0$\,\%) & \textbf{52.9} ($-23.6$\,\%)\\
+$M_{\mathrm{ext,bio}}$ mínimo [\Nm] & $-19.5$ & $-21.9$ & $-29.0$ & $-21.9$\\
+$W^+_{\mathrm{bio}}$ ventana [J]    & 28.6  & 30.4 (+6.5\,\%) & \textbf{17.0} ($-40.6$\,\%) & 19.7 ($-31.1$\,\%)\\
+$W^+_{\mathrm{bio}}$ apoyo [J]      & 31.0  & 33.2 (+7.0\,\%) & \textbf{19.7} ($-36.6$\,\%) & 22.1 ($-28.7$\,\%)\\
+$\tau_{\mathrm{bio}}$ rms balanceo [\Nm] & 13.8 & 14.3 (+3.9\,\%) & 14.3 (+3.9\,\%) & 14.3 (+3.9\,\%)\\
+$M$ flexor cadera balanceo [\Nm]    & 51.5  & 58.8 (+14.1\,\%) & 58.8 (+14.1\,\%) & 58.8 (+14.1\,\%)\\
+\midrule
+$\tauexo$ pico [\Nm]                & --    & 1.1 & 25.3 & 24.4\\
+Potencia pico del exo [W]           & --    & 6.2 & 102  & 95\\
+$W^+_{\mathrm{exo}}$ / $W^-_{\mathrm{exo}}$ [J] & -- & 0.8 / $-1.5$ & 17.2 / $-1.1$ & 11.6 / $-1.1$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{evaluacion.png}
+  \caption{Métricas por escenario.}
+  \label{fig:eval}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Exo pasivo:} llevarlo apagado cuesta un 6--7\,\% más en la rodilla durante el apoyo (su
+        masa) y un 14\,\% más de momento flexor de cadera en el balanceo. El motor solo opone 1.1\Nm{} rms.
+  \item \textbf{Trapecio:} es el que más trabajo quita ($-40.6\,\%$ en la ventana), porque mantiene los 25\Nm{}
+        más tiempo, pero sobreasiste al final: el momento biológico mínimo pasa de $-19.5$ a $-29.0$\Nm.
+  \item \textbf{Biomimético:} reduce más el pico ($-23.6\,\%$), porque concentra el torque donde la rodilla
+        más lo necesita, y no agrega sobreasistencia. A cambio quita menos trabajo ($-31.1\,\%$).
+  \item \textbf{Balanceo:} el costo es el mismo en los tres escenarios con exo, porque ahí el motor no da
+        torque.
+\end{itemize}
+
+%======================================================================
+\section{Análisis de sensibilidad}\label{sec:sens}
+%======================================================================
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{sensibilidad.png}
+  \caption{Sensibilidad a la masa del exo, al retardo del controlador, al torque pico y al actuador.}
+  \label{fig:sens}
+\end{figure}
+
+\paragraph{Masa del dispositivo (0--4 kg).} Se repite la dinámica inversa para cada masa.
+\begin{center}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Masa del exo [kg] & 0 & 1 & 2 & 3 & 4\\
+\midrule
+Activo: $\Delta W^+_{\mathrm{bio}}$ ventana   & $-45.6\,\%$ & $-43.0\,\%$ & $-40.6\,\%$ & $-37.8\,\%$ & $-35.1\,\%$\\
+Activo: $\Delta M_{\mathrm{ext}}$ pico        & $-23.5\,\%$ & $-21.2\,\%$ & $-19.0\,\%$ & $-16.7\,\%$ & $-14.2\,\%$\\
+Pasivo: $\Delta$ flexor de cadera balanceo    & 0 & +7.0\,\% & +14.1\,\% & +21.1\,\% & +28.2\,\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+Cada kilogramo resta unos 2.6 puntos de reducción de trabajo y suma unos 7 puntos de momento flexor de
+cadera en el balanceo.
+
+\paragraph{Retardo del controlador (0--150 ms).}
+\begin{center}
+\small
+\begin{tabular}{lccccccc}
+\toprule
+Retardo [ms] & 0 & 25 & 50 & 75 & 100 & 125 & 150\\
+\midrule
+$\Delta W^+_{\mathrm{bio}}$ ventana & $-40.6\,\%$ & $-35.6\,\%$ & $-27.9\,\%$ & $-19.3\,\%$ & $-11.6\,\%$ & $-5.1\,\%$ & $+0.3\,\%$\\
+$M_{\mathrm{ext,bio}}$ mínimo [\Nm] & $-29.0$ & $-32.9$ & $-32.9$ & $-36.3$ & $-42.1$ & $-46.8$ & $-46.9$\\
+\bottomrule
+\end{tabular}
+\end{center}
+El retardo corre la asistencia hacia el final de la extensión, donde la rodilla ya no la necesita. Con el
+criterio de conservar al menos el 80\,\% del beneficio, la latencia máxima es \textbf{25~ms} (88\,\%). Con
+los 50~ms de la propuesta se conserva solo el 69\,\%, y con 150~ms el beneficio desaparece.
+
+\paragraph{Torque pico pedido.} Con el X6-50-L el torque entregado sigue al pedido hasta 40\Nm. La
+reducción de trabajo crece con el torque ($-23\,\%$ con 15\Nm, $-32\,\%$ con 20\Nm, $-41\,\%$ con 25\Nm),
+pero también la sobreasistencia (mínimo de $-24$, $-26$ y $-29$\Nm). El rango de 15 a 25\Nm{} es un
+compromiso entre beneficio y sobreasistencia.
+
+\paragraph{Actuador.} \Cref{tab:act} compara los finalistas. Para el X6-50-L se probaron además las dos
+lecturas dudosas de su ficha: con $J_{\mathrm{ref}} = 0.0019$~kg\,m$^2$ el beneficio es $-41.0\,\%$ (frente a
+$-40.6\,\%$), y con un backdrive de 1.6\Nm{} es $-37.7\,\%$. La elección no depende de esos datos.
+
+%======================================================================
+\section{Consumo eléctrico}
+%======================================================================
+Con la constante de torque del módulo ($k_t = 1.8$\Nm/A rms) y la resistencia de línea ($R_L = 0.4\,\Omega$,
+conexión en estrella):
+\begin{equation}
+  I = \frac{|\tau_m|}{k_t},\qquad P_{\mathrm{cu}} = 3\,I^2\frac{R_L}{2},\qquad
+  P_e = \tau_m\dot\theta + P_{\mathrm{cu}}.
+\end{equation}
+\begin{center}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & Ciclo 1 & Ciclo 2\\
+\midrule
+Corriente de fase pico [A rms]  & 13.9 & 13.9\\
+Corriente de fase rms del ciclo [A] & 4.7 & 5.3\\
+Torque rms del ciclo [\Nm]      & 8.4 & 9.6\\
+Potencia eléctrica pico [W]     & 228 & 210\\
+Pérdidas en el cobre, media [W] & 13.2 & 17.1\\
+Energía eléctrica por paso [J]  & 31.7 & 42.9\\
+Corriente de bus pico a 48 V [A]& 4.8 & 4.4\\
+\bottomrule
+\end{tabular}
+\end{center}
+La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y está lejos de la de bloqueo
+(35.4~A). El torque rms del ciclo (8--10\Nm) es la mitad del nominal: no hay problema térmico.
+
+%======================================================================
+\section{Discusión}
+%======================================================================
+\begin{itemize}
+  \item \textbf{Beneficio:} con 25\Nm{} el exo hace un 36\,\% del momento extensor pico y reduce el trabajo
+        positivo de la rodilla en el pull-up un 31--41\,\% según el perfil. Es el orden de magnitud que
+        se busca con un dispositivo de 2~kg.
+  \item \textbf{Perfil:} el trapecio maximiza la reducción de trabajo y el biomimético la del pico, sin
+        sobreasistencia. Para un primer prototipo el biomimético es más seguro y más cómodo; su tabla, sin
+        embargo, sale de los mismos datos con que se evalúa, por lo que su ventaja es optimista.
+  \item \textbf{Latencia:} la propuesta pedía $\le 50$~ms; la simulación muestra que hace falta
+        $\le 25$~ms. Se recomienda ajustar el requisito.
+  \item \textbf{Ventana:} la asistencia útil termina hacia el 32\,\% del ciclo, no en el 37.8\,\% medido. La
+        FSM la corta por ángulo y velocidad, por lo que se adapta a cada paso.
+  \item \textbf{Momento de referencia:} la simulación (69\Nm) coincide con la literatura y no con el estimado
+        del taller (51\Nm). Con 51\Nm{} de referencia los 25\Nm{} serían el 49\,\% del momento.
+  \item \textbf{Costo de llevarlo:} el 14\,\% de momento flexor de cadera en el balanceo es el costo más
+        visible y depende casi solo de la masa en la pierna. Bajar la masa es la palanca principal.
+\end{itemize}
+
+%======================================================================
+\section{Limitaciones}
+%======================================================================
+\begin{itemize}
+  \item \textbf{Fuerza del suelo estimada} sin plataformas. El centro de presión sale del balance sagital y
+        el reparto en doble apoyo de una hipótesis de transición suave. El momento de rodilla es coherente
+        con la literatura, pero la cadera sale alta en el doble apoyo.
+  \item \textbf{Cinemática prescrita:} el exo no cambia el movimiento. No se modela la adaptación de la
+        persona ni la activación muscular.
+  \item \textbf{Escalado parcial:} solo muslo, pierna y masas, hasta tener el \code{.osim} escalado.
+  \item \textbf{Una sola prueba:} los requisitos de 88\gr{} y 630\gps{} salen de la prueba 2, que no se
+        simuló.
+  \item \textbf{Datos de OpenCap:} entre 3.80 y 3.95~s los tobillos saltan (probable cruce de piernas frente
+        a la cámara); queda fuera de las ventanas de asistencia.
+  \item \textbf{Actuador:} la inercia del rotor y la viscosidad del X6-50-L son supuestas; la batería, la
+        electrónica y el análisis estructural no están incluidos.
+  \item \textbf{IMUs:} están modelados, pero el controlador no los usa.
+\end{itemize}
+
+%======================================================================
+\section{Trabajo futuro}
+%======================================================================
+\begin{enumerate}
+  \item Escalar todo el cuerpo con el \code{.osim} del sujeto y repetir el análisis.
+  \item Simular la prueba 2 y validar el perfil biomimético con datos que no usó.
+  \item Estimar la activación del cuádriceps con y sin exo como métrica adicional.
+  \item Usar el giroscopio del muslo para detectar la fase sin plantilla.
+  \item Confirmar con MyActuator la inercia del rotor y la viscosidad del X6-50-L.
+\end{enumerate}
+
+%======================================================================
+\appendix
+\section{Reproducibilidad}
+%======================================================================
+Todo está en la carpeta \code{proyecto\_wearable/}:
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Archivo & Contenido\\
+\midrule
+\code{exo\_rodilla\_escaleras.ipynb} & Análisis completo; genera todo lo de \code{resultados/} ($\sim$4 min)\\
+\code{modelo.py} & Escalado, exoesqueleto (cuerpos, actuador, sensores), escalera y exportación a XML\\
+\code{datos.py} & Lectura del \code{.mot}, mapeo OpenSim $\rightarrow$ MuJoCo, apoyos y escalera\\
+\code{dinamica.py} & Dinámica inversa y fuerza del suelo estimada\\
+\code{control.py} & Máquina de estados, perfiles y actuador\\
+\code{catalogo.py} & Catálogo MyActuator, selección y consumo eléctrico\\
+\code{evaluacion.py} & Métricas con y sin exo\\
+\code{video.py}, \code{visor.py} & Videos y visor interactivo de MuJoCo\\
+\code{resultados/} & Figuras, tablas CSV, videos, \code{modelo\_exo.xml} y \code{simulacion.npz}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Cómo correrlo.} Activar el entorno (\code{C:\textbackslash Users\textbackslash andre\textbackslash envs\textbackslash wearable\textbackslash Scripts\textbackslash Activate.ps1}),
+abrir el notebook con el kernel \emph{Python (wearable)} y ejecutar todo. El visor se abre después con
+\code{python visor.py} desde la carpeta del proyecto: espacio pausa, flechas izquierda y derecha avanzan cuadro a
+cuadro en pausa, flechas arriba y abajo cambian la velocidad, Enter cambia entre cámara que sigue y libre, y
+Retroceso reinicia.
+
+%======================================================================
+\begin{thebibliography}{9}
+%======================================================================
+\bibitem{uchida2016} T.~K. Uchida, A.~Seth, S.~Pouya, C.~L. Dembia, J.~L. Hicks y S.~L. Delp,
+``Simulating ideal assistive devices to reduce the metabolic cost of running,''
+\emph{PLoS ONE}, vol.~11, no.~9, e0163417, 2016.
+
+\bibitem{ren2008} L.~Ren, R.~K. Jones y D.~Howard,
+``Whole body inverse dynamics over a complete gait cycle based only on measured kinematics,''
+\emph{Journal of Biomechanics}, vol.~41, no.~12, pp.~2750--2759, 2008.
+
+\bibitem{winter2009} D.~A. Winter, \emph{Biomechanics and Motor Control of Human Movement}, 4.ª ed.
+Hoboken, NJ: Wiley, 2009.
+
+\bibitem{uhlrich2023} S.~D. Uhlrich et al., ``OpenCap: Human movement dynamics from smartphone videos,''
+\emph{PLoS Computational Biology}, vol.~19, no.~10, e1011462, 2023.
+
+\bibitem{todorov2012} E.~Todorov, T.~Erez e Y.~Tassa, ``MuJoCo: A physics engine for model-based control,''
+en \emph{IEEE/RSJ IROS}, 2012, pp.~5026--5033.
+
+\bibitem{caggiano2022} V.~Caggiano, H.~Wang, G.~Durandau, M.~Sartori y V.~Kumar,
+``MyoSuite: A contact-rich simulation suite for musculoskeletal motor control,''
+en \emph{Learning for Dynamics and Control (L4DC)}, 2022.
+
+\bibitem{lin} Lin et al., momento extensor de rodilla en subida de escaleras (15.6\,\% $\times$ peso
+$\times$ largo de la pierna). \textbf{[Completar la referencia del Taller 1.]}
+
+\bibitem{boon} Boon et al., control por máquina de estados para exoesqueletos de rodilla.
+\textbf{[Completar la referencia de la propuesta.]}
+
+\bibitem{myactuator} MyActuator (Suzhou Micro Actuator Technology Co.), fichas técnicas RMD-X V4.1:
+X6-50-L, X4-36-L y X6-60. Consultadas el 10 de noviembre de 2026.
+\end{thebibliography}
+
+\end{document}

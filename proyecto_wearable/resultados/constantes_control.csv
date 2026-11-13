@@ -1,0 +1,10 @@
+constante,valor,unidad,qué hace
+tau_pico,25.0,Nm,torque extensor máximo del perfil (30-50 % del momento estimado)
+tau_sat,30.0,Nm,saturación de software (1.2 x tau_pico)
+theta_off,20.0,°,bajo este ángulo el torque es 0 y la asistencia termina
+w_on,30.0,°/s,velocidad de extensión que dispara la asistencia (armado y theta > theta_off + 5°)
+w_off,10.0,°/s,si la extensión es más lenta: arma la FSM (en apoyo) o termina la asistencia
+rampa,0.2,-,fracción del recorrido para subir y bajar el torque (trapecio)
+retardo,0.0,s,latencia sensor -> torque (0 nominal; barrido en la sección 6)
+umbral_contacto,0.05,x peso,fuerza de la plantilla que indica apoyo (30 N)
+forma,trapecio,-,perfil de torque: trapecio o biomimetico

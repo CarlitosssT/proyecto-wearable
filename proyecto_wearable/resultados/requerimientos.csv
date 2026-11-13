@@ -1,0 +1,13 @@
+,requisito,simulación (prueba 1),base
+rango de movimiento,0 a 88°,0 a 81.8°,medido
+ventana de asistencia,11.5 a 37.8 % (~0.34 s),11.5 a 37.8 % (0.36 s); la FSM asiste en 10.7-31.9 %,medido
+velocidad en la ventana,"145 °/s media, 256 °/s pico","165 °/s media, 257 °/s pico (43 rpm)",medido
+momento extensor de la rodilla,"~51 Nm (estimado), ~70 Nm (literatura)","69.3 Nm (dinámica inversa, fuerza del suelo estimada)",CoM con mediopié / Lin et al.
+torque de asistencia,~15 a 25 Nm,25 Nm nominal (entregado 25.3 Nm) = 36 % del momento simulado,30 a 50 % del momento estimado
+torque estructural,~88 Nm,88 Nm,70 Nm + 25 %
+potencia de la rodilla en la ventana,"~85 W media, ~180 W pico","72 W media, 250 W pico",estimado
+trabajo por paso,~34 J,31.0 J (W+ en el apoyo); 28.6 J en la ventana,estimado
+balanceo,liviano y backdrivable hasta 630 °/s,"flexión pico 518 °/s; I pierna+pie 0.34 kg m², α máx 6176 °/s², I·α 37.1 Nm; resistencia del motor 1.1 Nm rms",medido
+masa del dispositivo,<= 2 kg (propuesta),2.0 kg en la pierna derecha (actuador X6-50-L: 0.78 kg),propuesta
+latencia máxima,<= 50 ms (propuesta),<= 25 ms (80 % del beneficio),sensibilidad al retardo
+límites de seguridad,topes mecánicos en 0° y 120°,|tau| <= 30 Nm; solo extensión; tau = 0 si theta < 20°; sin torque en balanceo,seguridad

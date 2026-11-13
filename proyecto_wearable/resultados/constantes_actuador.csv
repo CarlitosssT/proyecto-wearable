@@ -1,0 +1,7 @@
+constante,valor,unidad,qué hace
+tau_pico,45.0,Nm,torque pico del X6-50-L
+w_vacio,18.4307,rad/s,velocidad en vacío a la salida (1056 °/s)
+J_ref,0.0254,kg m²,inercia del rotor reflejada a la rodilla
+b,0.0109,Nm s/rad,viscosidad reflejada (estimada)
+tau_c,0.2,Nm,torque de backdrive (fricción para moverlo apagado)
+f_corte,30.0,Hz,ancho de banda del lazo de torque
