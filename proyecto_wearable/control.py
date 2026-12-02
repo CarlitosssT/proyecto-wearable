@@ -9,41 +9,58 @@ import mujoco
 import numpy as np
 
 BALANCEO, APOYO, ASISTENCIA, FIN_APOYO = 0, 1, 2, 3
-ESTADOS = {BALANCEO: "balanceo", APOYO: "apoyo", ASISTENCIA: "asistencia", FIN_APOYO: "fin de apoyo"}
+ESTADOS = {
+    BALANCEO: "balanceo",
+    APOYO: "apoyo",
+    ASISTENCIA: "asistencia",
+    FIN_APOYO: "fin de apoyo",
+}
 
 
 @dataclass
 class ParamControl:
     """Parámetros de la estrategia de asistencia (unidades de la articulación)."""
 
-    tau_pico: float = 25.0          # Nm, asistencia: 15-25 Nm (30-50 % de ~51 Nm); se dimensiona con el máximo
-    tau_sat: float = 30.0           # Nm, saturación de software (1.2 x 25 Nm)
-    theta_off: float = 20.0         # °, sin torque por debajo de este ángulo (sin hiperextensión)
-    w_on: float = 30.0              # °/s de extensión que dispara la asistencia
-    w_off: float = 10.0             # °/s: por debajo termina la extensión (o si la rodilla flexiona)
-    rampa: float = 0.2              # fracción del recorrido para subir / bajar el torque
-    retardo: float = 0.0            # s, latencia total sensor -> torque
-    umbral_contacto: float = 0.05   # fracción del peso para detectar apoyo (plantilla FSR)
-    forma: str = "trapecio"         # "trapecio" o "biomimetico" (tabla del momento biológico medio)
-    tabla: np.ndarray | None = None  # forma biomimética: valores 0-1 en x = 0, 1/(n-1), ..., 1
+    tau_pico: float = 25.0  # Nm, asistencia: 15-25 Nm (30-50 % de ~51 Nm); se dimensiona con el máximo
+    tau_sat: float = 30.0  # Nm, saturación de software (1.2 x 25 Nm)
+    theta_off: float = (
+        20.0  # °, sin torque por debajo de este ángulo (sin hiperextensión)
+    )
+    w_on: float = 30.0  # °/s de extensión que dispara la asistencia
+    w_off: float = (
+        10.0  # °/s: por debajo termina la extensión (o si la rodilla flexiona)
+    )
+    rampa: float = 0.2  # fracción del recorrido para subir / bajar el torque
+    retardo: float = 0.0  # s, latencia total sensor -> torque
+    umbral_contacto: float = (
+        0.05  # fracción del peso para detectar apoyo (plantilla FSR)
+    )
+    forma: str = (
+        "trapecio"  # "trapecio" o "biomimetico" (tabla del momento biológico medio)
+    )
+    tabla: np.ndarray | None = (
+        None  # forma biomimética: valores 0-1 en x = 0, 1/(n-1), ..., 1
+    )
     # None: se arma tras la pausa de aceptación de carga. Con un valor (°): se arma al contacto solo si la
     # rodilla llega flexionada al menos ese ángulo (firma de la subida de escalón), no espera la pausa y, si la
     # extensión se detiene antes de theta_off, vuelve a armada para seguir cuando la rodilla reanude
     theta_contacto: float | None = None
-    t_fin: float = 0.0              # s, la extensión debe haber terminado este tiempo seguido para cortar (antirrebote)
+    t_fin: float = 0.0  # s, la extensión debe haber terminado este tiempo seguido para cortar (antirrebote)
 
 
 @dataclass
 class ParamActuador:
     """Actuador visto desde la rodilla. Los valores del motor elegido salen de `catalogo.actuador()`."""
 
-    tau_pico: float               # Nm, torque pico a la salida
-    w_vacio: float                # rad/s, velocidad sin carga a la salida
-    J_ref: float                  # kg m², inercia del rotor reflejada (J_m N²)
-    b: float                      # Nm s/rad, amortiguamiento viscoso reflejado
-    tau_c: float                  # Nm, fricción de Coulomb reflejada (backdrive)
-    f_corte: float = 30.0         # Hz, ancho de banda del lazo de torque
-    curva_w: np.ndarray | None = None    # rad/s, envolvente torque-velocidad del fabricante
+    tau_pico: float  # Nm, torque pico a la salida
+    w_vacio: float  # rad/s, velocidad sin carga a la salida
+    J_ref: float  # kg m², inercia del rotor reflejada (J_m N²)
+    b: float  # Nm s/rad, amortiguamiento viscoso reflejado
+    tau_c: float  # Nm, fricción de Coulomb reflejada (backdrive)
+    f_corte: float = 30.0  # Hz, ancho de banda del lazo de torque
+    curva_w: np.ndarray | None = (
+        None  # rad/s, envolvente torque-velocidad del fabricante
+    )
     curva_tau: np.ndarray | None = None  # Nm (sin curva: recta tau_pico -> w_vacio)
 
     def torque_max(self, w: float) -> float:
@@ -100,7 +117,11 @@ class ControladorFSM:
         if self.estado == ASISTENCIA:
             x = (self.theta_on - th) / max(self.theta_on - p.theta_off, 1e-6)
             if p.forma == "biomimetico" and p.tabla is not None:
-                forma = np.interp(x, np.linspace(0, 1, len(p.tabla)), p.tabla) if 0 < x < 1 else 0.0
+                forma = (
+                    np.interp(x, np.linspace(0, 1, len(p.tabla)), p.tabla)
+                    if 0 < x < 1
+                    else 0.0
+                )
             else:
                 forma = perfil(x, p.rampa)
             tau = -p.tau_pico * forma
@@ -130,21 +151,34 @@ class Simulacion:
     estado: np.ndarray
     tau_cmd: np.ndarray
     tau_motor: np.ndarray
-    tau_exo: np.ndarray       # neto sobre la rodilla (motor + resistencia)
+    tau_exo: np.ndarray  # neto sobre la rodilla (motor + resistencia)
     theta_sensor: np.ndarray  # lo que lee el encoder (sensor del modelo)
-    armado: np.ndarray        # 1 si la FSM ya pasó la aceptación de carga y puede disparar la asistencia
+    armado: (
+        np.ndarray
+    )  # 1 si la FSM ya pasó la aceptación de carga y puede disparar la asistencia
 
 
-def simular(model: mujoco.MjModel, Q: np.ndarray, V: np.ndarray, A_rodilla: np.ndarray, fz_pie: np.ndarray,
-            fs: float, pc: ParamControl, pa: ParamActuador | None, asistir: bool = True,
-            sesgo_encoder: float = 0.0) -> Simulacion:
+def simular(
+    model: mujoco.MjModel,
+    Q: np.ndarray,
+    V: np.ndarray,
+    A_rodilla: np.ndarray,
+    fz_pie: np.ndarray,
+    fs: float,
+    pc: ParamControl,
+    pa: ParamActuador | None,
+    asistir: bool = True,
+    sesgo_encoder: float = 0.0,
+) -> Simulacion:
     """Corre el controlador en el lazo de MuJoCo: sensores del modelo -> FSM -> actuador -> ctrl.
 
     `sesgo_encoder` (rad) se suma a la lectura del ángulo: falla de calibración del encoder.
     """
     data = mujoco.MjData(model)
-    sen = {n: model.sensor_adr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, n)]
-           for n in ("exo_encoder_pos", "exo_encoder_vel")}
+    sen = {
+        n: model.sensor_adr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, n)]
+        for n in ("exo_encoder_pos", "exo_encoder_vel")
+    }
     N = len(Q)
     th, dth = np.zeros(N), np.zeros(N)
     for k in range(N):
@@ -153,14 +187,35 @@ def simular(model: mujoco.MjModel, Q: np.ndarray, V: np.ndarray, A_rodilla: np.n
         mujoco.mj_sensorPos(model, data)
         mujoco.mj_fwdVelocity(model, data)
         mujoco.mj_sensorVel(model, data)
-        th[k], dth[k] = data.sensordata[sen["exo_encoder_pos"]], data.sensordata[sen["exo_encoder_vel"]]
-    return simular_senales(th + sesgo_encoder, dth, A_rodilla, fz_pie, fs, pc, pa, float(model.body_mass.sum()),
-                           asistir)
+        th[k], dth[k] = (
+            data.sensordata[sen["exo_encoder_pos"]],
+            data.sensordata[sen["exo_encoder_vel"]],
+        )
+    return simular_senales(
+        th + sesgo_encoder,
+        dth,
+        A_rodilla,
+        fz_pie,
+        fs,
+        pc,
+        pa,
+        float(model.body_mass.sum()),
+        asistir,
+    )
 
 
-def simular_senales(theta: np.ndarray, dtheta: np.ndarray, A_rodilla: np.ndarray, fz_pie: np.ndarray, fs: float,
-                    pc: ParamControl, pa: ParamActuador | None, masa: float, asistir: bool = True,
-                    w_real: np.ndarray | None = None) -> Simulacion:
+def simular_senales(
+    theta: np.ndarray,
+    dtheta: np.ndarray,
+    A_rodilla: np.ndarray,
+    fz_pie: np.ndarray,
+    fs: float,
+    pc: ParamControl,
+    pa: ParamActuador | None,
+    masa: float,
+    asistir: bool = True,
+    w_real: np.ndarray | None = None,
+) -> Simulacion:
     """FSM + actuador sobre señales medidas: ángulo y velocidad que lee el controlador y contacto del pie.
 
     `w_real` es la velocidad real de la rodilla (resistencia del actuador); por defecto la que lee el sensor.
@@ -169,7 +224,10 @@ def simular_senales(theta: np.ndarray, dtheta: np.ndarray, A_rodilla: np.ndarray
     actuador = Actuador(pa, fs) if pa is not None else None
     w = dtheta if w_real is None else w_real
     N = len(theta)
-    out = {k: np.zeros(N) for k in ("estado", "tau_cmd", "tau_motor", "tau_exo", "theta_sensor", "armado")}
+    out = {
+        k: np.zeros(N)
+        for k in ("estado", "tau_cmd", "tau_motor", "tau_exo", "theta_sensor", "armado")
+    }
     for k in range(N):
         tau_cmd, estado = ctrl.paso(theta[k], dtheta[k], fz_pie[k])
         tau_cmd = tau_cmd if asistir else 0.0
@@ -177,6 +235,16 @@ def simular_senales(theta: np.ndarray, dtheta: np.ndarray, A_rodilla: np.ndarray
             tau_m = tau_net = tau_cmd
         else:
             tau_m, tau_net = actuador.paso(tau_cmd, w[k], A_rodilla[k])
-        for key, val in zip(out, (estado, tau_cmd, tau_m, tau_net, theta[k], ctrl.armado and estado == APOYO)):
+        for key, val in zip(
+            out,
+            (
+                estado,
+                tau_cmd,
+                tau_m,
+                tau_net,
+                theta[k],
+                ctrl.armado and estado == APOYO,
+            ),
+        ):
             out[key][k] = val
     return Simulacion(t=np.arange(N) / fs, **out)

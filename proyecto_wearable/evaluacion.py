@@ -8,14 +8,19 @@ import pandas as pd
 from control import ASISTENCIA
 from dinamica import ResultadoID
 
-VENTANA = (0.115, 0.378)   # fracción del ciclo con asistencia (pull-up), requisitos finales (~0.34 s)
+VENTANA = (
+    0.115,
+    0.378,
+)  # fracción del ciclo con asistencia (pull-up), requisitos finales (~0.34 s)
 
 
 def ventana_idx(a: int, b: int, ventana: tuple[float, float] = VENTANA) -> slice:
     return slice(a + int(ventana[0] * (b - a)), a + int(ventana[1] * (b - a)))
 
 
-def normalizar(y: np.ndarray, ciclos: list[tuple[int, int]], n: int = 101, discreto: bool = False) -> np.ndarray:
+def normalizar(
+    y: np.ndarray, ciclos: list[tuple[int, int]], n: int = 101, discreto: bool = False
+) -> np.ndarray:
     """Cada ciclo (contacto a contacto) remuestreado a n puntos en 0-100 % -> matriz (ciclos, n).
 
     Con `discreto` (p. ej. el estado de la FSM) se toma la muestra más cercana en vez de interpolar.
@@ -23,14 +28,19 @@ def normalizar(y: np.ndarray, ciclos: list[tuple[int, int]], n: int = 101, discr
     filas = []
     for a, b in ciclos:
         if discreto:
-            filas.append(y[a + np.round(np.linspace(0, 1, n) * (b - a - 1)).astype(int)])
+            filas.append(
+                y[a + np.round(np.linspace(0, 1, n) * (b - a - 1)).astype(int)]
+            )
         else:
-            filas.append(np.interp(np.linspace(0, 1, n), np.linspace(0, 1, b - a), y[a:b]))
+            filas.append(
+                np.interp(np.linspace(0, 1, n), np.linspace(0, 1, b - a), y[a:b])
+            )
     return np.array(filas)
 
 
-def tabla_biomimetica(r: ResultadoID, ciclos: list[tuple[int, int]], theta_off: float = 20.0,
-                      n: int = 21) -> np.ndarray:
+def tabla_biomimetica(
+    r: ResultadoID, ciclos: list[tuple[int, int]], theta_off: float = 20.0, n: int = 21
+) -> np.ndarray:
     """Momento extensor medio (0-1) en función del avance de la extensión, x = (θ_on - θ)/(θ_on - θ_off)."""
     curvas = []
     for a, b in ciclos:
@@ -44,8 +54,13 @@ def tabla_biomimetica(r: ResultadoID, ciclos: list[tuple[int, int]], theta_off: 
     return c / c.max()
 
 
-def metricas(r: ResultadoID, tau_exo: np.ndarray, ciclos: list[tuple[int, int]], fs: float,
-             estado: np.ndarray | None = None) -> dict[str, float]:
+def metricas(
+    r: ResultadoID,
+    tau_exo: np.ndarray,
+    ciclos: list[tuple[int, int]],
+    fs: float,
+    estado: np.ndarray | None = None,
+) -> dict[str, float]:
     """Promedio por ciclo. Momento extensor = -τ (convención del modelo: + = flexión)."""
     tau_bio = r.tau_rodilla - tau_exo
     p_bio, p_exo = tau_bio * r.dtheta, tau_exo * r.dtheta
@@ -80,5 +95,7 @@ def comparar(condiciones: dict[str, dict[str, float]], referencia: str) -> pd.Da
     df = pd.DataFrame(condiciones)
     for c in df.columns:
         if c != referencia:
-            df[f"{c} vs {referencia} [%]"] = 100 * (df[c] - df[referencia]) / df[referencia].abs().replace(0, np.nan)
+            df[f"{c} vs {referencia} [%]"] = (
+                100 * (df[c] - df[referencia]) / df[referencia].abs().replace(0, np.nan)
+            )
     return df

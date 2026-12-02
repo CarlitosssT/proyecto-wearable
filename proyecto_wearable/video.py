@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 import imageio
 import matplotlib as mpl
@@ -31,8 +31,13 @@ def _fuente(tam: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def _panel(r: ResultadoID, sim: Simulacion, ciclos: list[tuple[int, int]], alto: int,
-           destacar: int | None) -> tuple[np.ndarray, Callable[[float], int]]:
+def _panel(
+    r: ResultadoID,
+    sim: Simulacion,
+    ciclos: list[tuple[int, int]],
+    alto: int,
+    destacar: int | None,
+) -> tuple[np.ndarray, Callable[[float], int]]:
     """Panel estático normalizado por ciclo, con las fases de la subida; destaca el ciclo `destacar`.
 
     Con `destacar` = None todos los ciclos se ven igual y las fases son las medias.
@@ -47,26 +52,46 @@ def _panel(r: ResultadoID, sim: Simulacion, ciclos: list[tuple[int, int]], alto:
         ev = ev.mean(0) if destacar is None else ev[destacar]
         fin_pull_up = 100 * VENTANA[1]
         figuras.ventana(ax_r, 100 * VENTANA[0], fin_pull_up, tam=7)
-        if destacar is not None:                             # asistencia de la FSM en este ciclo
-            on = np.where(normalizar(sim.estado, ciclos, discreto=True)[destacar] == ASISTENCIA)[0]
+        if destacar is not None:  # asistencia de la FSM en este ciclo
+            on = np.where(
+                normalizar(sim.estado, ciclos, discreto=True)[destacar] == ASISTENCIA
+            )[0]
             if len(on):
-                ax_m.axvspan(PCT[on[0]], PCT[on[-1]], color="tab:orange", alpha=0.15, lw=0, label="asistencia (FSM)")
-        series = [(ax_r, np.rad2deg(r.theta), figuras.AZUL, "rodilla"),
-                  (ax_m, -r.tau_rodilla, "0.45", "requerido"),
-                  (ax_m, -(r.tau_rodilla - sim.tau_exo), figuras.AZUL, "biológico con exo"),
-                  (ax_m, -sim.tau_exo, "tab:orange", "exo")]
+                ax_m.axvspan(
+                    PCT[on[0]],
+                    PCT[on[-1]],
+                    color="tab:orange",
+                    alpha=0.15,
+                    lw=0,
+                    label="asistencia (FSM)",
+                )
+        series = [
+            (ax_r, np.rad2deg(r.theta), figuras.AZUL, "rodilla"),
+            (ax_m, -r.tau_rodilla, "0.45", "requerido"),
+            (ax_m, -(r.tau_rodilla - sim.tau_exo), figuras.AZUL, "biológico con exo"),
+            (ax_m, -sim.tau_exo, "tab:orange", "exo"),
+        ]
         for ax, y, c, nombre in series:
             for i, yi in enumerate(normalizar(y, ciclos)):
                 fuerte = destacar is None or i == destacar
-                ax.plot(PCT, yi, c=c, lw=2.0 if destacar == i else 1.2, alpha=1.0 if fuerte else 0.25,
-                        label=nombre if i == (destacar or 0) and ax is ax_m else None)
+                ax.plot(
+                    PCT,
+                    yi,
+                    c=c,
+                    lw=2.0 if destacar == i else 1.2,
+                    alpha=1.0 if fuerte else 0.25,
+                    label=nombre if i == (destacar or 0) and ax is ax_m else None,
+                )
         for ax in (ax_r, ax_m):
             figuras.marcar(ax, ev)
             ax.tick_params(labelsize=7)
         ax_m.axhline(0, c="#999999", lw=0.6)
         ax_r.set_ylabel("rodilla [°]", fontsize=8)
         ax_m.set_ylabel("momento extensor [Nm]", fontsize=8)
-        ax_r.set_title(f"ciclo {destacar + 1}" if destacar is not None else "ciclos de subida", fontsize=10)
+        ax_r.set_title(
+            f"ciclo {destacar + 1}" if destacar is not None else "ciclos de subida",
+            fontsize=10,
+        )
         ax_m.legend(fontsize=6.5, loc="upper right", ncol=2)
         figuras.barras(ax_f, ax_a, ev, fin_pull_up, tam=6.5, xlabel=figuras.X_LABEL)
         ax_a.tick_params(labelsize=7)
@@ -77,14 +102,29 @@ def _panel(r: ResultadoID, sim: Simulacion, ciclos: list[tuple[int, int]], alto:
     return img, lambda p: int(x0 + (x1 - x0) * p / 100)
 
 
-def renderizar(model: mujoco.MjModel, Q: np.ndarray, r: ResultadoID, sim: Simulacion, fs: float,
-               ruta: str | Path, t0: float, t1: float, ciclos: list[tuple[int, int]], fps: int = 30,
-               velocidad: float = 1.0, primer_plano: bool = False, ancho: int = 640, alto: int = 480) -> Path:
+def renderizar(
+    model: mujoco.MjModel,
+    Q: np.ndarray,
+    r: ResultadoID,
+    sim: Simulacion,
+    fs: float,
+    ruta: str | Path,
+    t0: float,
+    t1: float,
+    ciclos: list[tuple[int, int]],
+    fps: int = 30,
+    velocidad: float = 1.0,
+    primer_plano: bool = False,
+    ancho: int = 640,
+    alto: int = 480,
+) -> Path:
     """Escribe el mp4: escena (izquierda) y panel por ciclo con cursor en el % del ciclo actual (derecha)."""
     data = mujoco.MjData(model)
     rend = mujoco.Renderer(model, alto, ancho)
     cam = mujoco.MjvCamera()
-    cam.distance, cam.azimuth, cam.elevation = (1.1, 65, -5) if primer_plano else (3.1, 75, -6)
+    cam.distance, cam.azimuth, cam.elevation = (
+        (1.1, 65, -5) if primer_plano else (3.1, 75, -6)
+    )
     opt = mujoco.MjvOption()
     ind = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "exo_indicador")
     rodilla = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "tibia_r")
@@ -96,24 +136,47 @@ def renderizar(model: mujoco.MjModel, Q: np.ndarray, r: ResultadoID, sim: Simula
         k = min(int(round(tt * fs)), len(Q) - 1)
         data.qpos[:] = Q[k]
         mujoco.mj_forward(model, data)
-        model.geom_rgba[ind] = GRIS + (NARANJA - GRIS) * min(1.0, abs(sim.tau_motor[k]) / tau_max)
-        cam.lookat[:] = data.xpos[rodilla] if primer_plano else [Q[k, 0] + 0.15, Q[k, 1], Q[k, 2] - 0.05]
+        model.geom_rgba[ind] = GRIS + (NARANJA - GRIS) * min(
+            1.0, abs(sim.tau_motor[k]) / tau_max
+        )
+        cam.lookat[:] = (
+            data.xpos[rodilla]
+            if primer_plano
+            else [Q[k, 0] + 0.15, Q[k, 1], Q[k, 2] - 0.05]
+        )
         rend.update_scene(data, camera=cam, scene_option=opt)
         # ciclo en curso y % del ciclo (None fuera de los ciclos de subida)
         c = next((i for i, (a, b) in enumerate(ciclos) if a <= k < b), None)
-        pct = 100 * (k - ciclos[c][0]) / (ciclos[c][1] - ciclos[c][0]) if c is not None else None
+        pct = (
+            100 * (k - ciclos[c][0]) / (ciclos[c][1] - ciclos[c][0])
+            if c is not None
+            else None
+        )
         img = Image.fromarray(rend.render())
         dib = ImageDraw.Draw(img)
-        fase = f"ciclo {c + 1}: {pct:3.0f} % del ciclo" if c is not None else "fuera de los ciclos de subida"
-        txt = (f"t = {tt:4.2f} s   rodilla = {np.rad2deg(r.theta[k]):4.0f}°\n{fase}\n"
-               f"estado: {ESTADOS[int(sim.estado[k])]}\n"
-               f"torque exo = {-sim.tau_exo[k]:5.1f} Nm (extensor)")
-        dib.multiline_text((12, 10), txt, fill=(255, 255, 255), font=fuente, stroke_width=2, stroke_fill=(0, 0, 0))
+        fase = (
+            f"ciclo {c + 1}: {pct:3.0f} % del ciclo"
+            if c is not None
+            else "fuera de los ciclos de subida"
+        )
+        txt = (
+            f"t = {tt:4.2f} s   rodilla = {np.rad2deg(r.theta[k]):4.0f}°\n{fase}\n"
+            f"estado: {ESTADOS[int(sim.estado[k])]}\n"
+            f"torque exo = {-sim.tau_exo[k]:5.1f} Nm (extensor)"
+        )
+        dib.multiline_text(
+            (12, 10),
+            txt,
+            fill=(255, 255, 255),
+            font=fuente,
+            stroke_width=2,
+            stroke_fill=(0, 0, 0),
+        )
         panel, x_de = paneles[c]
         pan = panel.copy()
         if pct is not None:
             x = int(np.clip(x_de(pct), 0, pan.shape[1] - 2))
-            pan[:, x:x + 2] = (200, 0, 0)
+            pan[:, x : x + 2] = (200, 0, 0)
         frames.append(np.hstack([np.asarray(img), pan]))
     model.geom_rgba[ind] = GRIS
     ruta = Path(ruta)
