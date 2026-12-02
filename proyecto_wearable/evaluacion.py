@@ -15,6 +15,20 @@ def ventana_idx(a: int, b: int, ventana: tuple[float, float] = VENTANA) -> slice
     return slice(a + int(ventana[0] * (b - a)), a + int(ventana[1] * (b - a)))
 
 
+def normalizar(y: np.ndarray, ciclos: list[tuple[int, int]], n: int = 101, discreto: bool = False) -> np.ndarray:
+    """Cada ciclo (contacto a contacto) remuestreado a n puntos en 0-100 % -> matriz (ciclos, n).
+
+    Con `discreto` (p. ej. el estado de la FSM) se toma la muestra más cercana en vez de interpolar.
+    """
+    filas = []
+    for a, b in ciclos:
+        if discreto:
+            filas.append(y[a + np.round(np.linspace(0, 1, n) * (b - a - 1)).astype(int)])
+        else:
+            filas.append(np.interp(np.linspace(0, 1, n), np.linspace(0, 1, b - a), y[a:b]))
+    return np.array(filas)
+
+
 def tabla_biomimetica(r: ResultadoID, ciclos: list[tuple[int, int]], theta_off: float = 20.0,
                       n: int = 21) -> np.ndarray:
     """Momento extensor medio (0-1) en función del avance de la extensión, x = (θ_on - θ)/(θ_on - θ_off)."""

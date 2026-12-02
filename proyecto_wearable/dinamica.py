@@ -39,6 +39,7 @@ class ResultadoID:
     grf_r: np.ndarray        # fuerza del suelo en el pie derecho (N x 3)
     grf_l: np.ndarray
     apoyo_r: np.ndarray      # máscara de apoyo del pie derecho (cinemática)
+    apoyo_l: np.ndarray      # máscara de apoyo del pie izquierdo
     residuo: np.ndarray      # fuerza/momento de la raíz no explicado por el suelo (N x 6)
     masa: float
 
@@ -190,7 +191,7 @@ def dinamica_inversa(model: mujoco.MjModel, Q: np.ndarray, fs: float, fc_grf: fl
     return ResultadoID(t=np.arange(N) / fs, theta=Q[:, q_rod], dtheta=V[:, dof("knee_angle_r")],
                        ddtheta=A[:, dof("knee_angle_r")], tau_rodilla=tau["rodilla"], tau_cadera=tau["cadera"],
                        tau_tobillo=tau["tobillo"], grf_r=grf["r"], grf_l=grf["l"], apoyo_r=mask["r"],
-                       residuo=residuo, masa=float(m2.body_mass.sum()))
+                       apoyo_l=mask["l"], residuo=residuo, masa=float(m2.body_mass.sum()))
 
 
 def ciclos(apoyo: np.ndarray, fs: float, t_min: float = 0.6) -> list[tuple[int, int]]:

@@ -33,6 +33,7 @@ class Exo:
     masa_motor: float = 1.0          # kg, en la bisagra: MyActuator X6-50-L (0.78 kg) + soporte
     motor_diametro: float = 0.080    # m, X6-50-L (80 x 63.5 mm)
     motor_largo: float = 0.0635      # m
+    motor_separacion: float = 0.068  # m, del centro de la rodilla a la cara interna del motor
     masa_muslo: float = 0.5          # kg, barra + manguito del muslo
     masa_pierna: float = 0.5         # kg, barra + manguito de la pierna
     d_manguito_muslo: float = 0.20   # m sobre la rodilla
@@ -45,6 +46,11 @@ class Exo:
     @property
     def masa_total(self) -> float:
         return self.masa_motor + self.masa_muslo + self.masa_pierna
+
+    @property
+    def salida_lateral(self) -> float:
+        """Cuánto sobresale el exo hacia afuera desde el centro de la rodilla (m), con el disco indicador."""
+        return self.motor_separacion + self.motor_largo + 0.005
 
 
 @dataclass
@@ -200,7 +206,7 @@ def agregar_exo(spec: mujoco.MjSpec, model: mujoco.MjModel, exo: Exo) -> None:
 
     # lado muslo: motor + reductora en la bisagra, barra lateral y manguito
     th = spec.body(f"femur_{L}").add_body(name="exo_muslo", pos=rodilla)
-    d0, d1 = 0.068, 0.068 + exo.motor_largo                        # caras interna y externa del motor
+    d0, d1 = exo.motor_separacion, exo.motor_separacion + exo.motor_largo   # caras interna y externa del motor
     p_motor = lat * (d0 + d1) / 2
     th.add_geom(name="exo_motor", type=mujoco.mjtGeom.mjGEOM_CYLINDER, fromto=np.r_[lat * d0, lat * d1],
                 size=[exo.motor_diametro / 2, 0, 0], rgba=gris, **vis)

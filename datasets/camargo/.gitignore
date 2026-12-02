@@ -1,0 +1,2 @@
+# datos derivados del dataset de Camargo et al. 2021 (se regeneran con camargo.descargar())
+*.npz

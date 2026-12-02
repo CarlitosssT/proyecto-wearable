@@ -12,7 +12,7 @@
 \usepackage[margin=2.3cm]{geometry}
 \usepackage{amsmath,amssymb,mathtools}
 \usepackage{graphicx}
-\usepackage{booktabs,tabularx,multirow,makecell}
+\usepackage{booktabs,tabularx,multirow,makecell,longtable}
 \usepackage{array}
 \usepackage{caption}
 \usepackage{float}
@@ -51,7 +51,7 @@ Se diseña y evalúa en simulación un exoesqueleto activo para la rodilla derec
 durante la subida del cuerpo sobre el escalón (\emph{pull-up}). El movimiento es una subida de escaleras
 medida con OpenCap (\code{prueba1.mot}) que se reproduce en el modelo musculoesquelético \code{myofullbody}
 de MyoSuite, escalado al sujeto (62~kg). El exoesqueleto se implementa como un modelo dentro de MuJoCo
-(motor en la bisagra, barras, manguitos, encoder e IMUs) y su controlador corre en el lazo de la simulación
+(motor en la bisagra, barras, abrazaderas, encoder e IMUs) y su controlador corre en el lazo de la simulación
 a 500~Hz: una máquina de estados finitos estima la fase con el encoder y una plantilla de contacto, y pide un
 torque extensor que depende del avance de la extensión. El actuador elegido del catálogo MyActuator es el
 \textbf{X6-50-L} (19.612:1, 48~V, 0.78~kg). Con 25\Nm{} de asistencia y 2~kg de dispositivo, el momento
@@ -59,7 +59,14 @@ extensor biológico pico baja un 19\,\% y el trabajo positivo de la rodilla en l
 un 41\,\%; llevar el exo apagado cuesta un 6--7\,\% más en la rodilla y un 14\,\% más de momento flexor de
 cadera en el balanceo. La latencia admisible es de $\le 25$~ms. La fuerza del suelo se estima sin
 plataformas y la cinemática es prescrita: el beneficio se mide como reducción del momento y del trabajo
-biológico (método de dispositivo ideal).
+biológico (método de dispositivo ideal). El diseño se revisa además desde la persona que lo lleva: la
+desalineación de la bisagra (6~mm bien colocada, hasta 27~mm mal colocada), la presión en las abrazaderas
+(hasta 16~kPa en pulsos), el calor del motor y un análisis de riesgos con fallas inyectadas en el lazo,
+que deja como prioridad confirmar el apoyo con un segundo sensor antes de probarlo en personas. Por último,
+el exo se prueba con datos reales de 22 personas con plataformas de fuerza (Camargo et al.): la FSM original
+solo asiste el 40\,\% de las subidas y se activa al bajar; ajustada con el ángulo de la rodilla al contacto
+asiste el 100\,\%, no se activa al bajar ni en plano y baja el trabajo positivo de la rodilla un 49\,\%
+en personas que no se usaron para ajustarla.
 \end{abstract}
 
 \tableofcontents
@@ -181,7 +188,8 @@ el plano frontal, y quedan como residuo. La mediana del residuo en la pelvis es 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\linewidth]{fuerza_suelo_estimada.png}
-  \caption{Fuerza vertical del suelo estimada (en múltiplos del peso) durante la subida.}
+  \caption{Fuerza vertical del suelo estimada (en múltiplos del peso), normalizada por el ciclo del pie
+  derecho: media de los dos ciclos y rango.}
   \label{fig:grf}
 \end{figure}
 
@@ -213,6 +221,25 @@ La cinemática coincide casi exactamente. El momento extensor pico de la simulac
 1.1\Nm/kg) coincide con el valor de literatura (Lin et al.~\cite{lin}, 70\Nm) y es mayor que el estimado del taller
 con el centro de masa y el mediopié (51\Nm).
 
+\subsection{Fases de la subida}
+Cada ciclo de la pierna derecha se divide en las fases de McFadyen y Winter~\cite{mcfadyen1988} a partir de
+los eventos de apoyo de la cinemática (\cref{fig:fases}). La \emph{aceptación de peso} va del contacto
+derecho al despegue del pie izquierdo (19.9\,\% en promedio). El \emph{pull up} sigue hasta el fin de la
+ventana de asistencia medida (37.8\,\%). El \emph{avance} termina en el despegue derecho (69.8\,\%). El
+\emph{despeje del pie} llega a la flexión máxima de rodilla (88.9\,\%), y la \emph{colocación del pie}
+cierra el ciclo. El apoyo ocupa el 70\,\% del ciclo. La ventana de asistencia (11.5--37.8\,\%) cubre el
+final de la aceptación de peso y todo el pull up, que es donde la rodilla pasa de unos 65\gr{} a 15\gr{}
+bajo carga.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{fases_subida.png}
+  \caption{Flexión de rodilla derecha normalizada por ciclo (media de los dos ciclos; banda = rango), con
+  las fases de la subida y la ventana de asistencia. Punteado: despegue izquierdo, contacto izquierdo y
+  despegue derecho (medias).}
+  \label{fig:fases}
+\end{figure}
+
 \subsection{Resultado: dónde y cuánto asistir}
 \Cref{fig:bio} muestra el ángulo, el momento y la potencia de la rodilla en los dos ciclos. En la ventana
 del 11.5 al 37.8\,\% del ciclo la rodilla se extiende bajo carga: es donde concentra el momento extensor y
@@ -235,7 +262,7 @@ la persona tendría que frenar al exo con los flexores, cerca de la extensión c
 ventana además varía mucho entre ciclos ($37.75 \pm 13.4\,\%$).
 
 %======================================================================
-\section{Requerimientos}
+\section{Requerimientos}\label{sec:requerimientos}
 %======================================================================
 \Cref{tab:req} reúne los requerimientos finales del actuador y el valor que se obtiene en la simulación.
 
@@ -276,13 +303,13 @@ El exo se agrega al modelo con \code{MjSpec} como cuerpos soldados al fémur y a
 \begin{itemize}
   \item \textbf{Lado muslo} (cuerpo \code{exo\_muslo}, 1.5~kg): actuador en la bisagra, en el eje de la
         rodilla y por el lado lateral (cilindro de 80~mm $\times$ 63.5~mm, las medidas del X6-50-L; 1.0~kg
-        con el soporte), barra lateral y manguito a 0.20~m sobre la rodilla (radio 75~mm, 0.5~kg).
-  \item \textbf{Lado pierna} (cuerpo \code{exo\_pierna}, 0.5~kg): barra de salida y manguito a 0.15~m bajo
+        con el soporte), barra lateral y abrazadera a 0.20~m sobre la rodilla (radio 75~mm, 0.5~kg).
+  \item \textbf{Lado pierna} (cuerpo \code{exo\_pierna}, 0.5~kg): barra de salida y abrazadera a 0.15~m bajo
         la rodilla (radio 58~mm).
   \item \textbf{Actuador:} motor de torque (\code{exo\_rodilla}) sobre \code{knee\_angle\_r}, con
         $|\tau| \le 30$\Nm.
   \item \textbf{Sensores:} encoder de la bisagra (posición y velocidad), torque del actuador e IMUs
-        (giroscopio y acelerómetro) en los dos manguitos. Los IMUs son las esferas naranjas.
+        (giroscopio y acelerómetro) en las dos abrazaderas. Los IMUs son las esferas naranjas.
 \end{itemize}
 El disco frontal del motor se pone naranja en los videos y en el visor cuando el exo da torque. El modelo
 completo se exporta a \code{resultados/modelo\_exo.xml}.
@@ -291,7 +318,7 @@ completo se exporta a \code{resultados/modelo\_exo.xml}.
   \centering
   \includegraphics[width=\linewidth]{exo_modelo.png}
   \caption{Modelo con el exoesqueleto en la rodilla derecha (t = 3.15 s, durante el pull-up): vista general
-  y detalles lateral y frontal. Manguitos en azul, barras en negro, actuador en gris e IMUs en naranja.}
+  y detalles lateral y frontal. Abrazaderas en azul, barras en negro, actuador en gris e IMUs en naranja.}
   \label{fig:exo}
 \end{figure}
 
@@ -353,7 +380,7 @@ el backdrive a la velocidad en vacío ($b = 0.2/18.4 = 0.011$\Nm\,s/rad).
 \end{figure}
 
 %======================================================================
-\section{Control}
+\section{Control}\label{sec:control}
 %======================================================================
 \subsection{Sensores y frecuencia}
 El controlador corre cada 2~ms (500~Hz), en el mismo lazo que MuJoCo. Usa dos señales:
@@ -519,16 +546,21 @@ $f_c$ & 30 & Hz & ancho de banda del lazo de torque\\
 \end{table}
 
 \subsection{El lazo en funcionamiento}
-\Cref{fig:lazo} muestra el primer ciclo: contacto a los 2.87~s, armado a los 2.96~s, disparo a los
-3.02~s ($\theta_{\mathrm{on}} \approx 62\gr$), fin de la asistencia a los 3.28~s ($\theta = 20\gr$) y
-despegue a los 3.76~s. \Cref{fig:ctrl} compara las señales de los dos perfiles y \cref{tab:senales}
+Las figuras de esta sección están normalizadas por ciclo: el eje horizontal es el \% del ciclo (de
+contacto a contacto del pie derecho), la línea es la media de los dos ciclos y la banda el rango entre
+ellos. En promedio, la plantilla detecta el contacto al 3\,\% del ciclo, la FSM se arma hacia el 6\,\%,
+dispara al 10.7\,\% ($\theta_{\mathrm{on}} = 62\gr$ y $74\gr$ en los ciclos 1 y 2), termina la asistencia
+al 31.9\,\% ($\theta = 20\gr$) y detecta el despegue hacia el 68\,\% (\cref{fig:lazo}). Al promediar
+ciclos cuyos picos no caen en el mismo \% del ciclo, las curvas medias quedan algo más suaves y bajas que
+cada ciclo; las métricas de las tablas se calculan ciclo a ciclo. \Cref{fig:ctrl} compara las señales de los dos perfiles y \cref{tab:senales}
 resume sus diferencias.
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\linewidth]{lazo_control.png}
-  \caption{Primer ciclo de subida. Arriba: ángulo de rodilla y estado de la FSM. Centro: torque pedido y
-  neto del exo. Abajo: momento extensor biológico en las tres condiciones.}
+  \caption{Lazo de control normalizado por ciclo (media de los dos ciclos; banda = rango). Arriba: ángulo
+  de rodilla y estado de la FSM de cada ciclo. Centro: torque pedido y neto del exo. Abajo: momento extensor
+  biológico en las tres condiciones.}
   \label{fig:lazo}
 \end{figure}
 
@@ -537,8 +569,9 @@ resume sus diferencias.
   \includegraphics[width=\linewidth]{control_comparacion.png}
   \caption{Señales de control. (a) Velocidad de rodilla con los umbrales de disparo y armado. (b) Ángulo,
   umbrales de ángulo y plantilla de contacto. (c) Política: torque según el avance de la extensión. (d)
-  Torque pedido frente al ángulo, sobre el momento que necesita la rodilla. (e) Torque pedido y neto en el
-  tiempo. (f) Potencia que entrega el exo.}
+  Torque pedido frente al ángulo, sobre el momento que necesita la rodilla. (e) Torque pedido y neto. (f) Potencia
+  que entrega el exo. Los paneles (a), (b), (e) y (f) están normalizados por ciclo (media y rango de los dos
+  ciclos); el fondo marca el estado de la FSM con los eventos medios.}
   \label{fig:ctrl}
 \end{figure}
 
@@ -570,7 +603,8 @@ supera los 25\Nm{} al final porque la inercia del motor se suma cuando la rodill
 
 \subsection{Seguridad}
 Solo torque extensor; 0\Nm{} bajo 20\gr, en el balanceo y sin contacto del pie; saturación de software
-de 30\Nm{} (el actuador puede dar 45); topes mecánicos en 0\gr{} y 120\gr{} en el hardware.
+de 30\Nm{} (el actuador puede dar 45); topes mecánicos en 0\gr{} y 120\gr{} en el hardware. El
+\cref{sec:riesgos} analiza qué pasa cuando fallan los sensores o la energía.
 
 %======================================================================
 \section{Evaluación con y sin asistencia}
@@ -691,7 +725,7 @@ lecturas dudosas de su ficha: con $J_{\mathrm{ref}} = 0.0019$~kg\,m$^2$ el benef
 $-40.6\,\%$), y con un backdrive de 1.6\Nm{} es $-37.7\,\%$. La elección no depende de esos datos.
 
 %======================================================================
-\section{Consumo eléctrico}
+\section{Consumo eléctrico}\label{sec:consumo}
 %======================================================================
 Con la constante de torque del módulo ($k_t = 1.8$\Nm/A rms) y la resistencia de línea ($R_L = 0.4\,\Omega$,
 conexión en estrella):
@@ -716,7 +750,442 @@ Corriente de bus pico a 48 V [A]& 4.8 & 4.4\\
 \end{tabular}
 \end{center}
 La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y está lejos de la de bloqueo
-(35.4~A). El torque rms del ciclo (8--10\Nm) es la mitad del nominal: no hay problema térmico.
+(35.4~A). El torque rms del ciclo (8--10\Nm) es la mitad del nominal: no hay problema térmico para el
+motor. Para la piel sí importa, porque el motor va junto a la rodilla (\cref{sec:ergo}).
+
+%======================================================================
+\section{Ergonomía: el exoesqueleto puesto en una persona}\label{sec:ergo}
+%======================================================================
+Hasta aquí el exoesqueleto se evaluó por lo que le quita a la rodilla. Pero va sujeto a la pierna de alguien
+que sube una escalera: con su piel, una rodilla que no es una bisagra, su ropa, su cansancio y su confianza
+en el aparato. Esta sección y la siguiente miran el diseño desde ese lado.
+
+\paragraph{Para quién.} El análisis supone como usuaria a una persona adulta que puede subir escaleras por
+sí misma, pero con esfuerzo del cuádriceps, y que se pone y se quita el dispositivo sola o con poca ayuda.
+Es una suposición del diseño (los datos son de un sujeto de 62~kg) y define varios controles: por ejemplo,
+que la persona pueda terminar la escalera si el exo se apaga.
+
+\paragraph{Principios.}
+\begin{itemize}
+  \item \textbf{Acompañar, no mandar.} El exo solo empuja cuando la persona ya está extendiendo la rodilla
+        (más de 30\gps{} de extensión con el pie apoyado) y en la misma dirección. Con 25\Nm{} aporta un
+        36\,\% del momento: no puede subir a nadie por sí solo, y la persona sigue dirigiendo el movimiento.
+  \item \textbf{No estorbar cuando no ayuda.} En el balanceo el motor debe sentirse lo menos posible
+        (0.2\Nm{} de fricción reflejada, 1.1\Nm{} rms de resistencia).
+  \item \textbf{Respetar la piel y la rodilla.} Fuerzas repartidas, sin roce y sin calor.
+  \item \textbf{La persona tiene el control.} Puede pausarlo o apagarlo en cualquier momento y sabe en qué
+        estado está.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{ergonomia.png}
+  \caption{(a) Desplazamiento de la abrazadera de la pierna sobre la piel con una bisagra fija de un eje, según
+  dónde quede la bisagra respecto a la rodilla. (b) Presión media en las abrazaderas por la asistencia,
+  normalizada por ciclo, frente a la presión de cierre capilar. (c) Calentamiento de la carcasa del motor en
+  subida continua, sin enfriamiento (cota superior).}
+  \label{fig:ergo}
+\end{figure}
+
+\subsection{Alineación con la rodilla}
+La rodilla rueda y desliza: en el modelo, el centro de la tibia se mueve unos 5.6~mm respecto al fémur
+entre 0\gr{} y 82\gr. Una bisagra rígida de un eje no sigue ese movimiento, así que obliga a las abrazaderas a
+desplazarse sobre la piel o a cargar la rodilla con fuerzas que no son de asistencia~\cite{schiele2006}.
+Se calculó ese desplazamiento con la cinemática de la subida: la abrazadera de la pierna sigue a la tibia, la
+bisagra gira libremente (toma en cada instante el ángulo que mejor sigue a la pierna) y la diferencia es lo
+que absorben la piel y las correas (\cref{fig:ergo}a).
+\begin{center}
+\small
+\begin{tabular}{lccc}
+\toprule
+\makecell[l]{Bisagra (desplazamiento\\antero-posterior, próximo-distal)} & Máx. [mm] & rms [mm] & \makecell{A lo largo de\\la pierna [mm]}\\
+\midrule
+En el eje de la rodilla, colocada de pie (0, 0) & 6.1 & 3.6 & 2.5\\
+Posición óptima ($-3$, 2)                       & 3.3 & 1.4 & 0.4\\
+10~mm hacia adelante                            & 15.8 & 10.2 & 8.0\\
+20~mm hacia adelante                            & 26.6 & 17.2 & 14.3\\
+10~mm hacia arriba                              & 5.3 & 2.0 & 0.9\\
+20~mm hacia arriba                              & 14.4 & 6.5 & 2.6\\
+\bottomrule
+\end{tabular}
+\end{center}
+Bien colocada, la bisagra deja un desplazamiento de unos 6~mm en todo el rango, que una interfaz blanda
+absorbe. El problema es colocarla mal: 1--2~cm hacia adelante, un error fácil al ponérselo sobre la ropa,
+triplica o cuadruplica el desplazamiento (16--27~mm), y una parte desliza a lo largo de la pierna (roce,
+ampollas, la abrazadera que ``baja'' con los pasos). La colocación hacia adelante es la más sensible.
+Por eso la bisagra necesita una referencia de colocación clara (sobre el epicóndilo lateral del fémur) o
+un mecanismo que tolere el error: una ranura o un eje autoalineable.
+
+\subsection{Presión en las abrazaderas}
+La asistencia llega a la pierna como fuerza en las abrazaderas: torque dividido por la distancia a la rodilla.
+Con los 25\Nm{} del perfil, la abrazadera de la pierna (a 0.15~m) recibe hasta 172~N y la del muslo (a 0.20~m)
+129~N. Repartida en media circunferencia, la presión media pico es de 15.7~kPa en la pierna y 7.8~kPa en
+el muslo (\cref{fig:ergo}b). Ambas superan la presión de cierre capilar (unos 4.3~kPa, 32~mmHg~\cite{landis1930}),
+la referencia habitual para cargas sostenidas sobre la piel, pero solo durante el pull-up: el 14--16\,\% del
+tiempo, en pulsos de unos 0.3~s. El riesgo para la piel no es la asistencia sino lo que se sostiene: la
+pretensión de las correas debe quedar por debajo de esa presión. Estas presiones son medias; los bordes de la
+abrazadera y las zonas óseas (cresta de la tibia) concentran más, por lo que hacen falta acolchado, bordes
+curvados y, en el prototipo, sensores de presión en la interfaz. Alejar la abrazadera de la pierna de la
+rodilla o ensancharla baja la presión en proporción.
+
+\subsection{Calor}
+Las pérdidas en el cobre del motor durante la subida son de unos 15~W. Sin ningún enfriamiento, los
+0.78~kg del módulo se calentarían 1.9~\textdegree C por minuto y la carcasa llegaría a 43~\textdegree C,
+el límite de IEC~60601-1 para partes en contacto prolongado con la piel~\cite{iec60601}, tras unos 9~min de
+subida continua (\cref{fig:ergo}c). Un tramo de escalera dura de 10 a 15~s, así que en el uso normal el motor
+apenas se calienta; para el motor no hay problema térmico (\cref{sec:consumo}). Pero el motor no debe tocar
+la piel: va separado por el soporte, con aislante, y el driver debe medir su temperatura y limitar el uso si
+sube.
+
+\subsection{Perfil, holguras y masa}
+El motor sobresale 136~mm hacia afuera del centro de la rodilla. En toda la subida queda al menos a 97~mm de
+los huesos de la otra pierna y el exo completo a 109~mm de la escalera, por lo que no choca con nada al
+subir; la distancia a la piel es menor que a los huesos, y el riesgo real está en pasamanos y marcos de
+puerta, por el lado del motor. Los 2~kg en la pierna cuestan un 14\,\% más de momento flexor de cadera en el
+balanceo (\cref{sec:sens}), y es el costo que más se nota en un uso largo: la masa va del lado del muslo y
+cerca de la rodilla (1.5~kg), y solo 0.5~kg en la pierna.
+
+\subsection{Recomendaciones para la interfaz}
+\begin{itemize}
+  \item Abrazaderas semirrígidas acolchadas, abiertas por delante para ponérselos sentado, con correas de
+        velcro y una marca de cuánto apretar.
+  \item Referencia de colocación de la bisagra sobre el epicóndilo lateral y una ranura o eje
+        autoalineable que tolere $\pm$1~cm.
+  \item Barras telescópicas y abrazaderas en varias tallas: el análisis se hizo con una sola persona.
+  \item Cubierta de la bisagra (sin puntos de pellizco al sentarse) y tope a 120\gr.
+  \item Perfil lateral lo más bajo posible, bordes redondeados y superficie que no se enganche en la ropa.
+  \item Botón de pausa al alcance de la mano y aviso háptico (vibración) del estado y de la batería.
+\end{itemize}
+
+%======================================================================
+\section{Análisis de riesgos}\label{sec:riesgos}
+%======================================================================
+\subsection{Método}
+Se siguió la lógica de ISO~14971~\cite{iso14971} con los requisitos de ISO~13482~\cite{iso13482} para
+dispositivos de asistencia física que se llevan puestos. Para cada situación de uso (subir, ponérselo,
+sentarse, quedarse sin batería, caminar en plano, \dots) se identificó qué le puede pasar a la persona, se
+estimó la severidad del daño ($S$: 1 despreciable, 2 menor, 3 seria, 4 crítica) y su probabilidad sin y con
+controles ($P$: 1 improbable, 2 remota, 3 ocasional, 4 frecuente). El riesgo es $R = S\cdot P$: aceptable si
+$R \le 4$, a reducir tanto como sea posible si $5 \le R \le 8$, e inaceptable si $R \ge 9$. Las
+probabilidades son juicio de ingeniería; donde fue posible, se respaldaron con la simulación.
+
+\subsection{Fallas inyectadas en el lazo}
+Para respaldar los peligros del control se repitió la simulación con fallas en los sensores, en la latencia y
+en la energía, con el mismo movimiento (\cref{tab:fallas,fig:fallas}). La pregunta es qué siente la pierna:
+si el exo empuja con el pie en el aire, si empuja con la rodilla casi recta y si la persona pierde la ayuda.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Fallas inyectadas en el lazo (mismo movimiento). Torques del motor en toda la toma; el cambio de
+trabajo positivo biológico en la ventana es respecto a subir sin exo (promedio de los ciclos).}
+\label{tab:fallas}
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.0cm}cccc}
+\toprule
+Falla & \makecell{Torque extensor\\en el balanceo [\Nm]} & \makecell{Torque extensor con\\rodilla $<20\gr$ [\Nm]} &
+\makecell{Ángulo mínimo con\\$>5$\Nm{} extensor [\gr]} & \makecell{$\Delta W^+_{\mathrm{bio}}$\\ventana [\%]}\\
+\midrule
+Normal & 0.0 & 0.7 & 22 & -40.6\\
+Plantilla pegada en contacto & 15.8 & 0.0 & 62 & +6.5\\
+Plantilla sin señal & 0.0 & 0.0 & -- & +6.5\\
+Falso contacto en el balanceo (100 ms) & 0.2 & 0.7 & 22 & -40.6\\
+Falso contacto en el balanceo (250 ms) & 9.1 & 0.7 & 22 & -40.6\\
+Encoder +10\gr{} (lee más flexión) & 0.0 & 24.9 & 14 & -39.5\\
+Encoder +20\gr{} (lee más flexión) & 0.0 & 25.0 & 13 & -38.0\\
+Encoder -10\gr{} (lee menos flexión) & 0.0 & 0.0 & 31 & -38.3\\
+Retardo de 150 ms & 0.0 & 25.0 & 13 & +0.3\\
+Corte de energía (exo pasivo) & 0.0 & 0.0 & -- & +6.5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{riesgos_fallas.png}
+  \caption{Torque extensor del motor con fallas. Izquierda: por ciclo (máximo de los dos ciclos), con las
+  fases de la subida. Derecha: en el apoyo, frente al ángulo real de la rodilla; la franja roja es la zona
+  donde el diseño no da torque.}
+  \label{fig:fallas}
+\end{figure}
+
+Lo que muestra la simulación:
+\begin{itemize}
+  \item \textbf{Plantilla sin señal o corte de energía:} el exo deja de ayudar, pero no empuja a destiempo;
+        la persona queda como con el exo apagado (6.5\,\% más de trabajo en la rodilla que sin exo).
+  \item \textbf{Plantilla pegada en contacto:} es la falla más peligrosa. La FSM cree que el pie siempre está
+        apoyado, se arma al empezar y dispara con la extensión del final del primer balanceo: empuja hasta
+        16\Nm{} con el pie en el aire, mientras la persona lo coloca sobre el escalón. Después queda
+        bloqueada en ``fin de apoyo'' y no vuelve a asistir.
+  \item \textbf{Falso contacto en el balanceo:} un pulso de 100~ms casi no produce torque (0.2\Nm), porque la
+        rampa del perfil no alcanza a subir; uno de 250~ms produce 9\Nm{} en el aire.
+  \item \textbf{Encoder descalibrado:} si lee más flexión de la real (+10\gr{} o +20\gr), el empuje sigue hasta
+        unos 14\gr{} reales, dentro de la zona donde el diseño no debería dar torque. No llega a la extensión
+        completa porque la asistencia también termina cuando la rodilla deja de extenderse: esa segunda
+        condición, independiente del ángulo, es la que protege. Si lee menos flexión, el exo termina antes
+        (31\gr) y ayuda un poco menos.
+  \item \textbf{Retardo de 150~ms:} el empuje llega tarde, termina también hacia 13\gr{} y no deja beneficio.
+\end{itemize}
+Las fallas de la plantilla son las que pueden empujar la pierna en el aire. Por eso los controles
+principales son confirmar el apoyo con un segundo sensor (la IMU de la pierna: en el apoyo la pierna casi no
+gira) y tratar como falla una plantilla que no vuelve a cero entre pasos.
+
+\subsection{Matriz de riesgos}
+\Cref{tab:riesgos} resume los 15 peligros identificados y \cref{fig:matriz} su posición antes y después de
+los controles. Sin controles hay dos riesgos inaceptables (empuje en el aire y uso fuera de la tarea) y nueve
+a reducir; con los controles propuestos quedan trece aceptables y dos a reducir.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\linewidth]{riesgos_matriz.png}
+  \caption{Matriz severidad $\times$ probabilidad antes y después de los controles. Los números son los
+  peligros de la \cref{tab:riesgos}. Verde: aceptable; amarillo: reducir tanto como sea posible; rojo:
+  inaceptable.}
+  \label{fig:matriz}
+\end{figure}
+
+{\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.3cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{2.5cm}cc>{\raggedright\arraybackslash}p{6.1cm}cc}
+\caption{Matriz de riesgos para la persona usuaria. $S$: severidad; $P_0$, $P_1$: probabilidad sin y con
+controles; $R = S \cdot P$. En cursiva, la evidencia de la simulación.}\label{tab:riesgos}\\
+\toprule
+\# & Peligro: situación & Daño & $S$ & $P_0$ & Controles. \emph{Evidencia} & $P_1$ & $R$\\
+\midrule
+\endfirsthead
+\toprule
+\# & Peligro: situación & Daño & $S$ & $P_0$ & Controles. \emph{Evidencia} & $P_1$ & $R$\\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+1 & \textbf{Empuje de la rodilla en el aire}: pierna en balanceo, pasando el pie sobre el borde del escalón & Tropiezo con el escalón y caída & 4 & 3 & Torque solo con contacto + armado + velocidad + ángulo; rampa; confirmar el apoyo con la IMU de la pierna; plantilla que no vuelve a cero en 2 s = falla (modo transparente). \emph{Plantilla pegada: 16 Nm en el aire al colocar el pie (una vez; luego deja de asistir); falso contacto de 100 ms: 0.2 Nm; de 250 ms: 9.1 Nm.} & 2 & 12$\to$8\\
+2 & \textbf{Empuje hacia la hiperextensión}: final del pull-up, rodilla casi recta & Dolor o lesión de la cápsula posterior y los ligamentos & 3 & 2 & $\theta_{\mathrm{off}}$ = 20\gr{}; fin por velocidad (independiente del ángulo); tope mecánico en 0\gr{} ajustable a la persona; calibración de pie al ponerlo. \emph{Encoder +20\gr{}: el empuje termina a 13\gr{} (por la condición de velocidad).} & 1 & 6$\to$3\\
+3 & \textbf{Torque excesivo o brusco}: cualquier momento de la subida & Pérdida de equilibrio, tirón en la rodilla & 3 & 2 & Saturación de software 30 Nm y límite de corriente en el driver; rampas; el motor puede dar 45 Nm: el límite debe estar en el hardware. \emph{Torque pedido 25 Nm = 36 \% del momento de la persona.} & 1 & 6$\to$3\\
+4 & \textbf{Asistencia a destiempo}: pull-up & La persona trabaja contra el exo; fatiga, desconfianza & 2 & 2 & Watchdog: si el lazo pasa de 50 ms, torque 0 con rampa. \emph{150 ms de retardo: el trabajo biológico cambia +0.3 \% (sin beneficio).} & 1 & 4$\to$2\\
+5 & \textbf{La asistencia desaparece de golpe}: a mitad de la escalera & La persona debe hacer todo el esfuerzo más el peso del exo; caída si depende de la ayuda & 3 & 2 & Motor fácil de mover a mano (backdrive 0.2 Nm); aviso de batería baja con vibración antes de cortar; rampa de salida; criterio: la persona debe poder subir sin ayuda. \emph{Exo pasivo: trabajo biológico +6.5 \% vs sin exo.} & 1 & 6$\to$3\\
+6 & \textbf{Presión de las abrazaderas}: uso de varios minutos & Dolor, marcas, lesión de piel frágil, mala circulación si las correas aprietan & 2 & 3 & Abrazaderas anchas y acolchadas; correas con poca pretensión; revisar la piel al quitarlo. \emph{Presión media pico 8 kPa (muslo) y 16 kPa (pierna), sobre la capilar 16 \% del tiempo (intermitente).} & 2 & 6$\to$4\\
+7 & \textbf{Desalineación con la rodilla}: toda la subida & Roce, ampollas, fuerzas sobre la rodilla & 2 & 3 & Marca de colocación en el epicóndilo lateral; bisagra autoalineable o con ranura; interfaz de baja fricción. \emph{Bien colocada: 6 mm; 10 mm adelante: 16 mm; 20 mm: 27 mm.} & 2 & 6$\to$4\\
+8 & \textbf{Pellizco en la bisagra}: sentarse, arrodillarse, ponérselo & Pellizco de piel o ropa, hematoma & 2 & 2 & Cubierta de la bisagra; tope en 120\gr{}; separaciones mínimas entre partes móviles. \emph{No simulado.} & 1 & 4$\to$2\\
+9 & \textbf{Calor del motor sobre la piel}: subidas largas o seguidas & Incomodidad, quemadura de contacto & 3 & 2 & El motor no toca la piel (separador aislante); sensor de temperatura en el driver; límite de uso continuo. \emph{15 W de pérdidas: hasta 1.9 \gr{}C/min sin enfriamiento; 43 \gr{}C tras $\sim$9 min de subida continua.} & 1 & 6$\to$3\\
+10 & \textbf{Golpe contra el entorno}: pasamanos, marcos de puerta, la otra pierna & Contusión, desequilibrio & 2 & 2 & Perfil lateral bajo, bordes redondeados. \emph{Sale 136 mm del centro de la rodilla; holgura mínima 97 mm a la otra pierna (hueso) y 109 mm a la escalera.} & 1 & 4$\to$2\\
+11 & \textbf{Peso añadido}: uso prolongado & Fatiga, compensación con la cadera, dolor & 2 & 3 & Masa cerca de la rodilla y del lado del muslo; $\le$ 2 kg. \emph{Exo pasivo: cadera +14 \% en el balanceo.} & 2 & 6$\to$4\\
+12 & \textbf{Uso fuera de la tarea}: caminar en plano, bajar escaleras, sentarse & Asistencia en el momento equivocado; caída al bajar & 4 & 3 & Modo transparente por defecto; armar solo si la rodilla llega flexionada al contacto (FSM ajustada); botón de pausa. \emph{Datos reales de 22 personas (\cref{sec:real}): la FSM original se activa en el 50\,\% de los apoyos de bajada; la ajustada en $<0.5$\,\%.} & 2 & 12$\to$8\\
+13 & \textbf{Mala colocación o talla}: ponérselo sin ayuda & Desalineación, presión mayor, asistencia mal dirigida & 2 & 3 & Barras telescópicas y abrazaderas de varias tallas; guía de colocación con lista de chequeo; entrenamiento. \emph{Solo se modeló una persona (62 kg, muslo y pierna 0.37 m).} & 2 & 6$\to$4\\
+14 & \textbf{Riesgo eléctrico y de batería}: uso y carga & Descarga, quemadura, incendio & 4 & 1 & 48 V < 60 V DC (tensión de seguridad); batería con BMS certificado; carcasa aislada y sellada. \emph{No simulado.} & 1 & 4$\to$4\\
+15 & \textbf{La persona no puede detenerlo}: algo se siente raro & Ansiedad, pérdida de confianza, caída & 3 & 2 & Botón de parada al alcance de la mano; aviso háptico del estado; familiarización supervisada; consentimiento informado. \emph{No simulado.} & 1 & 6$\to$3\\
+\end{longtable}
+}
+
+\subsection{Riesgos que siguen abiertos}
+Dos riesgos residuales quedan en la zona a reducir, y los dos tienen severidad crítica porque pueden terminar
+en una caída en la escalera:
+\begin{enumerate}
+  \item \textbf{Empuje de la rodilla en el aire} ($R = 8$). Los controles propuestos (confirmar el apoyo con
+        la IMU, detectar la plantilla pegada) aún no están implementados ni simulados. Es lo primero que
+        hay que resolver antes de una prueba con personas.
+  \item \textbf{Uso fuera de la tarea} ($R = 8$). La FSM está pensada solo para subir. Con datos reales
+        (\cref{sec:real}) la FSM original se activa en la mitad de los apoyos de bajada; la FSM ajustada, con
+        el ángulo de la rodilla al contacto, lo baja a menos del 0.5\,\%. Falta probarla en otras tareas
+        (rampas, sentarse, pararse) antes de quitar el modo transparente al arrancar.
+\end{enumerate}
+Antes de ponérselo a una persona hacen falta además: pruebas de banco de los límites de torque y de los
+topes, medición de la presión en las abrazaderas, un protocolo de colocación con lista de chequeo, la
+aprobación de un comité de ética, consentimiento informado y una primera prueba con supervisión y
+pasamanos.
+
+%======================================================================
+\section{Prueba con datos reales: 22 personas}\label{sec:real}
+%======================================================================
+Todo lo anterior sale de una sola subida grabada con video y sin plataformas de fuerza. Para poner el exo
+a prueba se usó el dataset abierto de Camargo et al.~\cite{camargo2021}: 22 personas sanas (9 mujeres,
+19--33 años, 52--96~kg, 1.52--1.80~m) subiendo y bajando una escalera de 4 escalones con 4 alturas de
+contrahuella (10.2, 12.7, 15.2 y 17.8~cm), con captura de movimiento, \textbf{plataformas de fuerza en los
+escalones}, dinámica inversa de OpenSim y un goniómetro en la rodilla. Cada ensayo es caminar, subir, girar
+en el descanso y bajar, así que también muestra qué hace el controlador fuera de la subida. Se usaron 916
+ensayos con 7\,500 apoyos del pie derecho.
+
+Se responden tres preguntas: si el método sin plataformas de las secciones 2--3 da el momento correcto, si la
+FSM detecta la subida en otras personas sin activarse donde no debe, y cuánto ayuda el exo. El controlador
+y el actuador son los mismos (X6-50-L, 25\Nm) y corren a 500~Hz sobre la rodilla medida de cada persona. El
+momento sin exo es el medido con las plataformas; el exo resta su torque como en la \cref{eq:mbio}. El
+contacto del pie sale de los eventos de la marcha del dataset (equivale a una plantilla ideal). Para no
+ajustar el controlador con los mismos datos con que se evalúa, las 9 personas de la parte 1 del dataset
+(AB06--AB14) se usaron para \textbf{ajustar} y las otras 13 solo para \textbf{probar}. Los resultados se
+promedian primero por persona y luego entre personas.
+
+\subsection{¿Funciona el método sin plataformas?}
+Para un ensayo por persona y altura (247 apoyos de subida) se repitió el método de las secciones 2--3 con la
+cinemática de Camargo: \code{myofullbody} escalado con el modelo de OpenSim de cada persona, fuerza del suelo
+estimada y dinámica inversa (\cref{fig:real_val}).
+\begin{itemize}
+  \item \textbf{Forma:} en el balanceo las curvas coinciden (no depende del suelo), lo que confirma el mapeo
+        y el escalado. En el apoyo la correlación con el momento medido es $r = 0.58$
+        (DE 0.29 entre personas).
+  \item \textbf{Magnitud:} el método \textbf{sobreestima} el momento extensor del pull-up: 1.48~Nm/kg
+        estimado contra 0.95~Nm/kg medido en promedio. Coincide en las personas que suben con
+        mucha rodilla (AB06: 1.8~Nm/kg) y se aleja en las que suben con más cadera y tobillo (AB18:
+        0.5~Nm/kg medido, 1.4 estimado). El momento medido varía 3 veces entre personas (0.5--1.7~Nm/kg)
+        y la estimación no capta esa diferencia.
+  \item \textbf{Final del apoyo:} en el doble apoyo el método deja demasiada carga en el pie de atrás
+        (0.71~Nm/kg estimado contra -0.07~Nm/kg medido en la segunda mitad del apoyo). La cadera
+        sale alta por lo mismo (1.37 contra 0.83~Nm/kg).
+  \item \textbf{Masa del exo:} el costo de llevar 2~kg sí se reproduce: 13.5\,\% de momento flexor de cadera
+        en el balanceo (DE 6.7), contra 14\,\% en la subida de OpenCap, y +1.1\,\% en la rodilla. En el
+        balanceo el resultado no depende de la fuerza del suelo.
+\end{itemize}
+En resumen: la fuerza del suelo estimada sirve para la forma del momento y para el costo de la masa, pero no
+para su magnitud en cada persona. Por eso el beneficio de esta sección se calcula con el momento medido, y
+los requerimientos de la \cref{sec:requerimientos} (dimensionados con el momento estimado) quedan del lado
+conservador.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{real_validacion.png}
+  \caption{Método sin plataformas frente a las plataformas de fuerza. (a) Ejemplo en el tiempo; en gris, el
+  apoyo del pie derecho. (b) Pico extensor de rodilla en la primera mitad de cada apoyo de subida (247
+  apoyos, 22 personas); la diagonal es el acuerdo perfecto. (c) Cambio del momento flexor de cadera en el
+  balanceo por llevar el exo de 2~kg, por altura de escalón.}
+  \label{fig:real_val}
+\end{figure}
+
+\subsection{¿Detecta la subida en otras personas?}
+La FSM de la \cref{sec:control} se ajustó con una sola subida, y con 22 personas falla en las dos
+direcciones (\cref{tab:real_det}): \textbf{solo asiste el 40\,\% de los apoyos de subida} y
+\textbf{se activa en el 50\,\% de los apoyos de bajada} y en el 16\,\% de los de plano y giros (personas de
+prueba). La causa es la misma: la FSM se arma con la pausa de aceptación de carga. En la subida real la
+rodilla ya se está extendiendo cuando el pie toca el escalón y muchas personas no hacen esa pausa; al bajar
+y en plano la pausa sí aparece. Es el riesgo de \emph{uso fuera de la tarea} de la \cref{sec:riesgos}, ahora
+medido.
+
+La firma que separa la subida es el \textbf{ángulo de la rodilla al contacto} (\cref{fig:real_det}a): se pisa
+el escalón con la rodilla muy flexionada (unos 65\gr) y se baja o se camina pisando casi extendida
+(20--30\gr). La \textbf{FSM ajustada} cambia tres cosas:
+\begin{enumerate}
+  \item Se arma al contacto solo si la rodilla llega con más de 45\gr{} de flexión, sin esperar la pausa. El
+        umbral sale del grupo de ajuste: entre el percentil 99 de bajada y plano (40\gr) y el percentil 1
+        de subida (52\gr).
+  \item Si la extensión se detiene antes de 20\gr, vuelve a armada y sigue cuando la rodilla reanuda. Solo la
+        rodilla casi extendida termina el pull-up. Sin esto, en la subida de OpenCap (que sí tiene la pausa)
+        la asistencia se cortaba antes de tiempo.
+  \item Para cortar, la extensión debe haber parado 40~ms seguidos (antirrebote). Con el goniómetro, el ruido
+        de la piel cortaba asistencias a mitad de camino; el valor sale del grupo de ajuste.
+\end{enumerate}
+Con eso la FSM asiste prácticamente todos los apoyos de subida y deja de activarse al bajar y en plano, también
+en las 13 personas que no se usaron para ajustarla y también leyendo un goniómetro real en vez de la
+cinemática ideal. En la llegada al descanso asiste en los apoyos que todavía suben un escalón.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Apoyos del pie derecho con asistencia [\%] (media entre personas). En la subida debe asistir; en la
+bajada y en plano cualquier valor es una activación indebida. Apoyos de prueba: 1\,358 de subida, 439 de
+llegada, 1\,634 de bajada y 1\,581 de plano y giros.}
+\label{tab:real_det}
+\begin{tabular}{llcccc}
+\toprule
+Grupo & Controlador & Subida & Llegada arriba & Bajada & Plano y giros\\
+\midrule
+Ajuste & FSM original & 39.4 & 43.8 & 49.5 & 31.6\\
+ & FSM ajustada & 100.0 & 69.8 & 0.1 & 0.3\\
+ & FSM ajustada, goniómetro & 99.9 & 69.8 & 0.0 & 0.3\\
+\midrule
+Prueba & FSM original & 40.1 & 45.0 & 49.7 & 16.1\\
+ & FSM ajustada & 99.8 & 63.2 & 0.0 & 0.3\\
+ & FSM ajustada, goniómetro & 99.5 & 64.2 & 0.0 & 0.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{real_deteccion.png}
+  \caption{(a) Flexión de la rodilla al contacto del pie por actividad (22 personas) y umbral de la FSM
+  ajustada. (b) Apoyos con asistencia en las personas de prueba.}
+  \label{fig:real_det}
+\end{figure}
+
+\subsection{¿Cuánto ayuda?}
+En los 1\,316 apoyos de subida con momento medido (\cref{tab:real_ben,tab:real_alt},
+\cref{fig:real_ben}), la FSM ajustada baja el momento extensor pico un \textbf{35\,\%} y el trabajo positivo de la
+rodilla en el apoyo un \textbf{49\,\%} en las personas de prueba, contra 11 y 17\,\% con
+la FSM original. Con el goniómetro el resultado es casi el mismo. Que la reducción relativa sea mayor que en la
+subida de OpenCap (19\,\% del pico) se explica porque el momento medido en estas personas
+(0.86~Nm/kg en promedio) es menor que el estimado: los mismos 25\Nm{} pesan más.
+
+La variación entre personas es grande: la reducción del trabajo va de 28 a 74\,\% según la persona. Con
+25\Nm{} fijos, cuanto menos usa la rodilla la persona, más fracción cubre el exo (correlación de 0.78 entre la
+reducción y el momento propio): a quien sube con poca rodilla le hace tres cuartos del trabajo, y a quien sube
+con mucha, cerca de un tercio. Con el
+escalón más alto la reducción baja algo porque el momento crece y el torque del exo no. Entre el 40 y el
+60\,\% del apoyo el exo da un poco más de lo que la rodilla necesita (momento biológico medio de
+$-0.1$~Nm/kg, \cref{fig:real_ben}a): la persona tendría que frenar ese exceso con los flexores. La resistencia en el
+balanceo es la misma que antes (1.2~Nm rms) y el exo pasivo cuesta un 1.5\,\% de trabajo en la rodilla, sin contar su masa.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Efecto en los apoyos de subida, personas de prueba (media $\pm$ DE entre personas). Cambios
+porcentuales respecto a subir sin exo; el inicio es la fracción del apoyo en que empieza la asistencia.}
+\label{tab:real_ben}
+\begin{tabular}{lccccc}
+\toprule
+Condición & \makecell{Momento\\pico [\%]} & \makecell{Trabajo\\positivo [\%]} & \makecell{$\tau_{\mathrm{exo}}$\\pico [\Nm]} & \makecell{Trabajo del\\exo [J]} & \makecell{Inicio\\{[\% apoyo]}}\\
+\midrule
+Exo pasivo & 2 $\pm$ 2 & 1 $\pm$ 1 & 2.5 & 0.1 & --\\
+FSM original & $-$11 $\pm$ 5 & $-$17 $\pm$ 9 & 13.4 & 6.5 & 15\\
+FSM ajustada & $-$35 $\pm$ 13 & $-$49 $\pm$ 15 & 25.8 & 14.6 & 4\\
+FSM ajustada, goniómetro & $-$38 $\pm$ 13 & $-$49 $\pm$ 15 & 25.7 & 15.0 & 2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Por altura de escalón, personas de prueba (cambios respecto a subir sin exo).}
+\label{tab:real_alt}
+\begin{tabular}{lcccc}
+\toprule
+ & 10.2~cm & 12.7~cm & 15.2~cm & 17.8~cm\\
+\midrule
+Momento extensor pico sin exo [Nm/kg] & 0.70 & 0.82 & 0.92 & 1.00\\
+Momento pico con exo, FSM original [\%] & $-$10 & $-$13 & $-$11 & $-$9\\
+Momento pico con exo, FSM ajustada [\%] & $-$38 & $-$38 & $-$34 & $-$31\\
+Trabajo positivo, FSM ajustada [\%] & $-$50 & $-$51 & $-$49 & $-$47\\
+Trabajo positivo, FSM ajustada con goniómetro [\%] & $-$51 & $-$50 & $-$49 & $-$47\\
+Trabajo del exo, FSM ajustada [J] & 12.1 & 13.7 & 15.3 & 17.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{real_beneficio.png}
+  \caption{Personas de prueba. (a) Momento extensor biológico en el apoyo de un escalón (media $\pm$ DE entre
+  personas). (b) Torque neto del exo. (c) Cambio del trabajo positivo de la rodilla por altura; los puntos son
+  personas y la línea punteada es la subida de OpenCap.}
+  \label{fig:real_ben}
+\end{figure}
+
+\paragraph{La FSM ajustada en la subida de OpenCap.} Con la toma de las secciones 4--5 la FSM ajustada empieza
+antes (5\,\% del ciclo contra 11\,\%) y baja el trabajo positivo en la ventana un 41\,\% (original:
+41\,\%) y el pico un 19\,\% (original: 19\,\%). No empeora el caso con que se diseñó.
+
+\subsection{Qué cambia en el diseño}
+\begin{itemize}
+  \item \textbf{Controlador:} se adopta la FSM ajustada (umbral de 45\gr{} al contacto, rearme y antirrebote
+        de 40~ms). Las secciones 4--9 conservan la FSM original para que sus números sigan siendo
+        comparables; el cambio solo agrega dos parámetros (\code{theta\_contacto}, \code{t\_fin}).
+  \item \textbf{Riesgo de uso fuera de la tarea:} pasa de no probado a medido. Con la FSM ajustada las
+        activaciones indebidas al bajar y en plano bajan de 50 y 16\,\% a menos de 0.5\,\% de los apoyos.
+  \item \textbf{Torque:} 25\Nm{} cubren entre un tercio y tres cuartos del trabajo según la persona, y
+        al final del pull-up sobran. Un perfil que baje antes y un torque escalado por la masa o ajustable por
+        la persona usuaria son el siguiente paso.
+  \item \textbf{Método:} la fuerza del suelo estimada sobreestima la magnitud del momento de rodilla, sobre
+        todo al final del apoyo; para dimensionar es conservadora, pero los porcentajes de beneficio de las
+        secciones 5--6 son pesimistas.
+\end{itemize}
 
 %======================================================================
 \section{Discusión}
@@ -734,8 +1203,16 @@ La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y es
         FSM la corta por ángulo y velocidad, por lo que se adapta a cada paso.
   \item \textbf{Momento de referencia:} la simulación (69\Nm) coincide con la literatura y no con el estimado
         del taller (51\Nm). Con 51\Nm{} de referencia los 25\Nm{} serían el 49\,\% del momento.
+  \item \textbf{La persona:} el exo no puede empujar sin que la persona ya esté extendiendo la rodilla y
+        apoyada. Su punto débil es depender de un solo sensor de contacto: una plantilla pegada lo hace
+        empujar con el pie en el aire. Del lado de la interfaz, lo que más importa es colocar bien la
+        bisagra y no apretar las correas.
   \item \textbf{Costo de llevarlo:} el 14\,\% de momento flexor de cadera en el balanceo es el costo más
-        visible y depende casi solo de la masa en la pierna. Bajar la masa es la palanca principal.
+        visible y depende casi solo de la masa en la pierna. Bajar la masa es la palanca principal. Con
+        22 personas se confirma: 13\,\% en promedio.
+  \item \textbf{Datos reales (\cref{sec:real}):} la FSM diseñada con una sola subida no generaliza; ajustada
+        con el ángulo al contacto funciona en 13 personas nuevas y con un sensor real. El momento de rodilla
+        varía 3 veces entre personas, así que el beneficio de 25\Nm{} fijos también.
 \end{itemize}
 
 %======================================================================
@@ -743,8 +1220,11 @@ La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y es
 %======================================================================
 \begin{itemize}
   \item \textbf{Fuerza del suelo estimada} sin plataformas. El centro de presión sale del balance sagital y
-        el reparto en doble apoyo de una hipótesis de transición suave. El momento de rodilla es coherente
-        con la literatura, pero la cadera sale alta en el doble apoyo.
+        el reparto en doble apoyo de una hipótesis de transición suave. Frente a plataformas
+        (\cref{sec:real}) reproduce la forma del momento y el costo de la masa, pero sobreestima la magnitud
+        del momento de rodilla (1.48 contra 0.95~Nm/kg) y la cadera en el doble apoyo.
+  \item \textbf{Datos de Camargo:} el contacto del pie es el del dataset (plantilla ideal), la cinemática no
+        tiene columna lumbar y solo hay momento medido en los ensayos que empiezan con el pie derecho.
   \item \textbf{Cinemática prescrita:} el exo no cambia el movimiento. No se modela la adaptación de la
         persona ni la activación muscular.
   \item \textbf{Escalado parcial:} solo muslo, pierna y masas, hasta tener el \code{.osim} escalado.
@@ -755,6 +1235,9 @@ La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y es
   \item \textbf{Actuador:} la inercia del rotor y la viscosidad del X6-50-L son supuestas; la batería, la
         electrónica y el análisis estructural no están incluidos.
   \item \textbf{IMUs:} están modelados, pero el controlador no los usa.
+  \item \textbf{Ergonomía y riesgos:} la interfaz se modela como rígida y las presiones son medias (sin
+        tejido blando); las probabilidades de la matriz de riesgos son juicio de ingeniería y no hay pruebas
+        con personas.
 \end{itemize}
 
 %======================================================================
@@ -766,6 +1249,12 @@ La corriente pico (13.9~A rms) supera la nominal (9.5~A) durante unos 0.2~s y es
   \item Estimar la activación del cuádriceps con y sin exo como métrica adicional.
   \item Usar el giroscopio del muslo para detectar la fase sin plantilla.
   \item Confirmar con MyActuator la inercia del rotor y la viscosidad del X6-50-L.
+  \item Confirmar el apoyo con la IMU de la pierna y detectar la plantilla pegada; repetir las fallas inyectadas.
+  \item Probar la FSM ajustada en rampas, sentarse y pararse (Camargo et al. tienen rampas) y con una
+        plantilla real en vez de los eventos del dataset.
+  \item Escalar el torque con la persona (masa o preferencia) y estimar la fuerza del suelo con un reparto
+        en doble apoyo aprendido de las plataformas.
+  \item Medir la presión en las abrazaderas y hacer una prueba de usabilidad y comodidad con supervisión.
 \end{enumerate}
 
 %======================================================================
@@ -779,14 +1268,18 @@ Todo está en la carpeta \code{proyecto\_wearable/}:
 \toprule
 Archivo & Contenido\\
 \midrule
-\code{exo\_rodilla\_escaleras.ipynb} & Análisis completo; genera todo lo de \code{resultados/} ($\sim$4 min)\\
+\code{exo\_rodilla\_escaleras.ipynb} & Análisis completo; genera todo lo de \code{resultados/} ($\sim$15 min; la primera vez baja los datos de Camargo, $\sim$25 min)\\
 \code{modelo.py} & Escalado, exoesqueleto (cuerpos, actuador, sensores), escalera y exportación a XML\\
 \code{datos.py} & Lectura del \code{.mot}, mapeo OpenSim $\rightarrow$ MuJoCo, apoyos y escalera\\
 \code{dinamica.py} & Dinámica inversa y fuerza del suelo estimada\\
 \code{control.py} & Máquina de estados, perfiles y actuador\\
 \code{catalogo.py} & Catálogo MyActuator, selección y consumo eléctrico\\
 \code{evaluacion.py} & Métricas con y sin exo\\
-\code{video.py}, \code{visor.py} & Videos y visor interactivo de MuJoCo\\
+\code{camargo.py} & Dataset de Camargo et al.: lectura de tablas de MATLAB, descarga por rangos (solo escaleras) y antropometría\\
+\code{cohorte.py} & Prueba con datos reales: FSM sobre cada persona, detección, beneficio y validación del método\\
+\code{ergonomia.py}, \code{riesgos.py} & Ergonomía de la interfaz; fallas inyectadas y matriz de riesgos\\
+\code{figuras.py} & Estilo de las figuras por ciclo y barras con las fases de la subida\\
+\code{video.py}, \code{visor.py} & Videos (panel por ciclo con las fases) y visor interactivo de MuJoCo\\
 \code{resultados/} & Figuras, tablas CSV, videos, \code{modelo\_exo.xml} y \code{simulacion.npz}\\
 \bottomrule
 \end{tabularx}
@@ -809,6 +1302,9 @@ Retroceso reinicia.
 ``Whole body inverse dynamics over a complete gait cycle based only on measured kinematics,''
 \emph{Journal of Biomechanics}, vol.~41, no.~12, pp.~2750--2759, 2008.
 
+\bibitem{mcfadyen1988} B.~J. McFadyen y D.~A. Winter, ``An integrated biomechanical analysis of normal
+stair ascent and descent,'' \emph{J. Biomech.}, vol.~21, n.º~9, pp.~733--744, 1988.
+
 \bibitem{winter2009} D.~A. Winter, \emph{Biomechanics and Motor Control of Human Movement}, 4.ª ed.
 Hoboken, NJ: Wiley, 2009.
 
@@ -827,6 +1323,25 @@ $\times$ largo de la pierna). \textbf{[Completar la referencia del Taller 1.]}
 
 \bibitem{boon} Boon et al., control por máquina de estados para exoesqueletos de rodilla.
 \textbf{[Completar la referencia de la propuesta.]}
+
+\bibitem{schiele2006} A.~Schiele y F.~C.~T. van der Helm, ``Kinematic design to improve ergonomics in
+human machine interaction,'' \emph{IEEE Trans. Neural Syst. Rehabil. Eng.}, vol.~14, n.º~4, pp.~456--469, 2006.
+
+\bibitem{landis1930} E.~M. Landis, ``Micro-injection studies of capillary blood pressure in human skin,''
+\emph{Heart}, vol.~15, pp.~209--228, 1930.
+
+\bibitem{iso14971} ISO 14971:2019, \emph{Medical devices -- Application of risk management to medical
+devices}.
+
+\bibitem{iso13482} ISO 13482:2014, \emph{Robots and robotic devices -- Safety requirements for personal care
+robots}.
+
+\bibitem{iec60601} IEC 60601-1:2005+A1:2012, \emph{Medical electrical equipment -- Part 1: General
+requirements for basic safety and essential performance}.
+
+\bibitem{camargo2021} J.~Camargo, A.~Ramanathan, W.~Flanagan y A.~Young, ``A comprehensive, open-source dataset
+of lower limb biomechanics in multiple conditions of stairs, ramps, and level-ground ambulation and
+transitions,'' \emph{J. Biomech.}, vol.~119, 110320, 2021. Datos: doi 10.17632/fcgm3chfff.2.
 
 \bibitem{myactuator} MyActuator (Suzhou Micro Actuator Technology Co.), fichas técnicas RMD-X V4.1:
 X6-50-L, X4-36-L y X6-60. Consultadas el 10 de noviembre de 2026.
